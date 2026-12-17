@@ -1,19 +1,37 @@
+# Check ARW, build every download once, and run the finished files on each
+# system. The release workflow calls this one, so people download the files
+# tested here.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '23 6 * * 1' # weekly, to meet new vulnerabilities and new runner images
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to build, such as v1.0.0
+        type: string
+        default: dev
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  check:
+    name: Check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -23,6 +41,8 @@ jobs:
         run: go vet ./...
       - name: Tests (with the race detector)
         run: go test -race -count=1 ./...
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: No personal data or credentials tracked
         run: |
           if git ls-files | grep -E '^data/|state\.json|homes\.json|sa-key|credentials|\.env$'; then
@@ -30,32 +50,111 @@ jobs:
           fi
 
   build:
-    needs: test
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        target: [darwin/arm64, darwin/amd64, windows/amd64, linux/amd64, linux/arm64]
+    name: Build the downloads
+    needs: check
+    runs-on: macos-15-intel # a Mac, so the Mac app can hold both chips and be sealed
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build ${{ matrix.target }}
-        run: |
-          GOOS=${TARGET%/*} GOARCH=${TARGET#*/} CGO_ENABLED=0 go build -trimpath -o /dev/null .
+      - name: Build every platform
         env:
-          TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version || 'dev' }}
+        run: scripts/build-release.sh "$VERSION"
+      - name: Keep them for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downloads
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  run:
+    name: Run on ${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac (Apple silicon), runner: macos-latest, file: macOS.zip }
+          - { name: Mac (Intel), runner: macos-15-intel, file: macOS.zip }
+          - { name: Windows (x64), runner: windows-latest, file: windows-x64.zip }
+          - { name: Windows (ARM), runner: windows-11-arm, file: windows-arm64.zip }
+          - { name: Linux (x64), runner: ubuntu-latest, file: linux-x64.tar.gz }
+          - { name: Linux (ARM), runner: ubuntu-24.04-arm, file: linux-arm64.tar.gz }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the downloads
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: downloads
+      - name: Unpack, start it, and open every main page
+        env:
+          VERSION: ${{ inputs.version || 'dev' }}
+          FILE: ${{ matrix.file }}
+        run: |
+          mkdir app && cd app
+          case "$FILE" in
+            windows*) pwsh -Command "Expand-Archive ../ARW-$VERSION-$FILE ." ; arw=./arw.exe ;;
+            macOS*) unzip -q "../ARW-$VERSION-$FILE"; codesign --verify --strict ARW.app; arw=./ARW.app/Contents/MacOS/arw ;;
+            *) tar -xzf "../ARW-$VERSION-$FILE" --strip-components=1; arw=./arw ;;
+          esac
+          test "$("$arw" -version | tr -d '\r')" = "$VERSION"
+          "$arw" -open=false -data ./testdata &
+          site=http://127.0.0.1:5252
+          for _ in $(seq 1 30); do curl -fs "$site/healthz" && break; sleep 1; done
+          curl -fs -o /dev/null -X POST -H "Origin: $site" "$site/settings/demo"
+          curl -fs "$site/" | grep -F 'Big Deadlines' > /dev/null
+          for page in timeline todos medical packet budget retired-pay resume skillbridge housing settings; do
+            curl -fs -o /dev/null "$site/$page" && echo "ok $page"
+          done
+
+  workflows:
+    name: Check the workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for unsafe workflow settings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --min-severity medium .
 
   container:
-    needs: test
+    name: Run in a container
+    needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the image
         run: docker build -t arw:ci .
       - name: Start it and check health
         run: |
           docker run -d --name wb -p 127.0.0.1:5252:5252 arw:ci
-          for i in $(seq 1 20); do curl -fs http://127.0.0.1:5252/healthz && exit 0; sleep 1; done
+          for _ in $(seq 1 20); do curl -fs http://127.0.0.1:5252/healthz && exit 0; sleep 1; done
           docker logs wb; exit 1
+      - name: Look for known vulnerabilities in the image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: arw:ci
+          only-fixed: true # fail only when there is an update to install
+          severity-cutoff: high
+          output-format: table

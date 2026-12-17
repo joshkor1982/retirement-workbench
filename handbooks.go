@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -260,22 +261,29 @@ func (s *Server) companyProfileLink(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/learning/companies/"+strconv.Itoa(id), http.StatusSeeOther)
 }
 
-// safeBack returns a redirect target from the form, only within this app.
-func safeBack(r *http.Request, fallback string) string {
-	b := field(r, "back")
-	if strings.HasPrefix(b, "/learning/") || strings.HasPrefix(b, "/handbooks/") {
-		return b
+// safeBack returns the page a form asks to go back to, if it is inside this
+// app and under one of the given paths. Anything else gets the fallback.
+func safeBack(r *http.Request, fallback string, under ...string) string {
+	// Some browsers read a backslash as a slash, so "/\\host" would leave.
+	u, err := url.Parse(strings.ReplaceAll(field(r, "back"), `\`, "/"))
+	if err != nil || u.Scheme != "" || u.Hostname() != "" {
+		return fallback
+	}
+	for _, p := range under {
+		if u.Path == strings.TrimSuffix(p, "/") || strings.HasPrefix(u.Path, p) {
+			return u.String()
+		}
 	}
 	return fallback
 }
 
 func (s *Server) editRefs(w http.ResponseWriter, r *http.Request, change func(lines []string) ([]string, string)) {
 	slug := r.PathValue("slug")
-	back := safeBack(r, "/handbooks/"+slug)
 	if !slugRE.MatchString(slug) {
-		http.Redirect(w, r, back, http.StatusSeeOther)
+		http.Redirect(w, r, "/learning", http.StatusSeeOther)
 		return
 	}
+	back := safeBack(r, "/handbooks/"+slug, "/learning/", "/handbooks/")
 	raw, err := os.ReadFile(s.hbPath(slug))
 	if err != nil {
 		flash(w, "err", "That handbook is gone.")

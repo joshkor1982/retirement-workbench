@@ -3,7 +3,7 @@ package main
 // Weather for where you are now and where you plan to retire, from
 // Open-Meteo (open-meteo.com): free, no API key, CC BY 4.0, so the card
 // credits it. A US ZIP code is placed with zippopotam.us; anything else,
-// such as "Wiesbaden", goes through Open-Meteo's worldwide place search.
+// such as "Lisbon", goes through Open-Meteo's worldwide place search.
 // Nothing is fetched until you enter a place, and each place is cached for
 // 30 minutes.
 
@@ -62,7 +62,7 @@ func wxGeocode(q string) (wxPlace, error) {
 			return wxPlace{}, fmt.Errorf("ZIP code %s not found", q)
 		}
 		// zipCity gives the name; ask zippopotam again for coordinates.
-		resp, err := (&http.Client{Timeout: 6 * time.Second}).Get("https://api.zippopotam.us/us/" + q)
+		resp, err := outboundClient(6 * time.Second).Get("https://api.zippopotam.us/us/" + q)
 		if err != nil {
 			return wxPlace{}, err
 		}
@@ -81,7 +81,7 @@ func wxGeocode(q string) (wxPlace, error) {
 		return wxPlace{Label: city, Lat: lat, Lon: lon}, nil
 	}
 	v := url.Values{"name": {q}, "count": {"1"}, "language": {"en"}, "format": {"json"}}
-	resp, err := (&http.Client{Timeout: 8 * time.Second}).Get("https://geocoding-api.open-meteo.com/v1/search?" + v.Encode())
+	resp, err := outboundClient(8 * time.Second).Get("https://geocoding-api.open-meteo.com/v1/search?" + v.Encode())
 	if err != nil {
 		return wxPlace{}, err
 	}
@@ -134,7 +134,7 @@ func wxFetch(role, q string) wxReport {
 		"temperature_unit": {"fahrenheit"}, "wind_speed_unit": {"mph"},
 		"timezone": {"auto"}, "forecast_days": {"4"},
 	}
-	resp, err := (&http.Client{Timeout: 8 * time.Second}).Get("https://api.open-meteo.com/v1/forecast?" + v.Encode())
+	resp, err := outboundClient(8 * time.Second).Get("https://api.open-meteo.com/v1/forecast?" + v.Encode())
 	if err != nil {
 		rep.Err = "weather service unreachable"
 		return rep

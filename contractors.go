@@ -82,8 +82,8 @@ func postJSON(u string, body any, ttl time.Duration) ([]byte, error) {
 	req, _ := http.NewRequest("POST", u, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ARW-Army-Retirement-Workbench/1.0 (+https://github.com/joshkor1982/retirement-workbench)")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	req.Header.Set("User-Agent", "ARW/1.0")
+	resp, err := outboundClient(15 * time.Second).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -285,9 +285,5 @@ func (s *Server) employersSave(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.mutate(func(st *State) { st.Settings.EmployersOff = off })
 	flash(w, "ok", fmt.Sprintf("Searching %d of %d defense contractors.", len(employers)-len(off), len(employers)))
-	back := field(r, "back")
-	if !strings.HasPrefix(back, "/jobs") {
-		back = "/jobs"
-	}
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	http.Redirect(w, r, safeBack(r, "/jobs", "/jobs/"), http.StatusSeeOther)
 }

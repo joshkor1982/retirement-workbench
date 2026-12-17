@@ -12,7 +12,9 @@ turn on a feature that needs the internet. Free and open source.
 separating and you are tired of tracking it all in notebooks, spreadsheets,
 and a dozen websites.
 
-![The dashboard, with the Advisor answering from the numbers on screen](docs/dashboard.png)
+![A tour of ARW with a fictional soldier](docs/tour.gif)
+
+[Watch the tour in full size](docs/arw-demo.mp4). Every name and number in it is made up.
 
 ## Get started
 
@@ -37,7 +39,7 @@ Each download has a `QUICKSTART.txt` with these same steps.
 The app is not signed by Apple or Microsoft yet, so your computer warns you
 the first time. That warning is expected:
 
-- **Mac:** right-click the app, choose **Open**, then choose **Open** again.
+- **Mac:** on the warning choose **Done**, open **System Settings > Privacy & Security**, scroll down, and choose **Open Anyway**. On macOS 14 and older, right-click the app and choose **Open** instead.
 - **Windows:** on the blue SmartScreen box, choose **More info**, then
   **Run anyway**.
 
@@ -58,6 +60,7 @@ later.
 | When you need to | Go to |
 |---|---|
 | See every deadline from packet to retirement day on one chart | **Timeline** |
+| Star the dates that matter most and count down to them | **To-Dos**, **Dashboard** |
 | Keep one checklist, and write down what people tell you | **To-Dos**, **Notes** |
 | Track appointments, including TAP classes and C&P exams | **Appointments** |
 | Store orders, DD 214s, medical records, and forms | **Documents** |
@@ -70,7 +73,7 @@ later.
 | See your take-home after retirement: retired pay, VA pay, and a civilian job, minus federal and state tax and TRICARE, dental, and vision costs | **Retired Pay** |
 | Write a tailored resume per job, pick its design, font, and colors, and download it as a PDF | **Resume** |
 | Find jobs near a ZIP code or remote, and track every opening | **Jobs** |
-| Find a SkillBridge program, track leads, work the packet, and download your request memo | **SkillBridge** |
+| Find a SkillBridge program, plan the dates around your leave, work the packet, and download your request memo | **SkillBridge** |
 | Watch homes for sale where you are moving | **Housing** |
 | Check the weather where you are and where you plan to retire | **Dashboard** |
 
@@ -129,8 +132,16 @@ Your data lives in one folder on your computer. **Settings** shows where.
 - **Start over:** in **Settings**, click **Erase Everything and Start Fresh**.
   That deletes your data and your uploaded documents.
 
-The app reaches the internet only for the features you turn on above. It
-never sends anything to the Army, the VA, or its authors.
+The app reaches the internet only for the features you use, and only the
+servers on [this list](SECURITY.md#every-server-arw-can-contact). It never
+sends anything to the Army, the VA, or its authors.
+
+**Check your download** (optional). With the [GitHub CLI](https://cli.github.com),
+this proves the file was built by this project:
+
+```bash
+gh attestation verify ARW-*.zip --repo joshkor1982/retirement-workbench
+```
 
 ## Questions
 
@@ -171,8 +182,8 @@ scripts/build-release.sh v1.0.0   # every download, into dist/
 ```
 
 `go test` prints `ok  github.com/joshkor1982/retirement-workbench` when everything passes. CI runs the
-same tests, `gofmt`, `go vet`, builds for five platforms, and a container
-health check on every pull request.
+same tests, `gofmt`, `go vet`, scans for known vulnerabilities, and a run of
+every finished download on its own system, on every pull request.
 
 ### Options
 
@@ -215,6 +226,7 @@ Inside the container the Advisor is off, packet PDFs combine through
 | `backup.go` | Backup and restore |
 | `search.go` | Quick search |
 | `skillbridge.go` | SkillBridge search, leads, packet, and the request memo |
+| `outbound.go` | Every server ARW may contact, and the guard that refuses the rest |
 | One file per feature | `housing.go`, `jobsearch.go`, `savings.go`, `leave.go`, `retirepay.go`, `notes.go`, `par.go`, `resume_pdf.go`, `resume_style.go`, `flash.go` |
 | `templates/`, `static/` | HTML templates, design tokens, and styles |
 | `app_test.go` | Unit tests and end-to-end journeys |

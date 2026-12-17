@@ -34,7 +34,7 @@ import (
 	"time"
 )
 
-var mapClient = &http.Client{Timeout: 45 * time.Second} // large job boards (Anduril lists ~2,400) take a while
+var mapClient = outboundClient(45 * time.Second) // large job boards (Anduril lists ~2,400) take a while
 
 type cached struct {
 	at   time.Time
@@ -287,19 +287,7 @@ func (s *Server) mapPlaces(w http.ResponseWriter, r *http.Request) {
 		q.WriteString(t + area + ";")
 	}
 	q.WriteString(");out center tags 400;")
-	// Busy answers (429, 504) usually clear within seconds, so try three times.
-	// A query carries the area being searched: never add a mirror without
-	// checking who runs it and in which country.
-	var body []byte
-	for range 3 {
-		if body, err = getJSON("https://overpass-api.de/api/interpreter?data="+url.QueryEscape(q.String()), 24*time.Hour); err == nil {
-			break
-		}
-		time.Sleep(1500 * time.Millisecond)
-	}
-	if err != nil {
-		err = fmt.Errorf("OpenStreetMap's free place search is busy right now; switch the layer off and on in a minute")
-	}
+	body, err := overpassFunc(q.String())
 	if err != nil {
 		mapErr(w, err)
 		return

@@ -9,7 +9,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
@@ -77,7 +76,7 @@ func zipCity(zip string) string {
 		return c
 	}
 	zipMu.Unlock()
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := outboundClient(6 * time.Second)
 	resp, err := client.Get("https://api.zippopotam.us/us/" + zip)
 	if err != nil {
 		return ""
@@ -316,7 +315,7 @@ func adzunaSearch(cfg Settings, q, where string, radiusMiles int) ([]jobHit, err
 			v.Set("distance", strconv.Itoa(radiusMiles*1609/1000)) // Adzuna measures in kilometers
 		}
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := outboundClient(15 * time.Second)
 	resp, err := client.Get("https://api.adzuna.com/v1/api/jobs/us/search/1?" + v.Encode())
 	if err != nil {
 		return nil, err

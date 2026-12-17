@@ -100,6 +100,9 @@ func aiStatus(key string) string {
 	return "Not installed yet"
 }
 
+// aiTimeout bounds one Advisor call. Reading 30 medical PDFs takes a while.
+const aiTimeout = 8 * time.Minute
+
 // askAI sends one prompt and returns the reply text. readDir, when set, is the
 // only folder the model may read (the medical analysis reads your PDFs there);
 // otherwise every tool is off and the model can only answer.
@@ -122,7 +125,11 @@ func askAI(ctx context.Context, providerKey, prompt, readDir string) (string, er
 	outFile := ""
 	switch p.Key {
 	case "claude":
-		args = []string{"-p", "--output-format", "text", "--no-session-persistence"}
+		// Skip ~/.claude/settings.json: its env block can point the CLI at
+		// Vertex AI or a service-account key. Project and local settings are
+		// empty here because the CLI runs in a fresh temp folder.
+		args = []string{"-p", "--output-format", "text", "--no-session-persistence",
+			"--setting-sources", "project,local"}
 		if readDir != "" {
 			args = append(args, "--tools", "Read", "--allowedTools", "Read", "--add-dir", readDir)
 		} else {
@@ -137,10 +144,11 @@ func askAI(ctx context.Context, providerKey, prompt, readDir string) (string, er
 		args = []string{"exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
 			"--cd", dir, "--output-last-message", outFile, "-"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, aiTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = work // an empty folder: nothing of yours for the CLI to wander into
+	cmd.Env = subscriptionEnv(os.Environ())
 	ownProcessGroup(cmd)
 	cmd.Stdin = strings.NewReader(prompt)
 	var out, errb bytes.Buffer
@@ -154,7 +162,7 @@ func askAI(ctx context.Context, providerKey, prompt, readDir string) (string, er
 			msg = err.Error()
 		}
 		if ctx.Err() == context.DeadlineExceeded {
-			msg = "no answer within 4 minutes"
+			msg = fmt.Sprintf("no answer within %d minutes", int(aiTimeout.Minutes()))
 		}
 		return "", fmt.Errorf("%s: %s. If you are not signed in, run: %s", p.Label, firstN(msg, 240), p.SignIn)
 	}
@@ -165,6 +173,31 @@ func askAI(ctx context.Context, providerKey, prompt, readDir string) (string, er
 		}
 	}
 	return strings.TrimSpace(reply), nil
+}
+
+// subscriptionEnv drops every variable that would move a CLI off your signed-in
+// subscription: API keys, Vertex AI, Bedrock, cloud credentials, and custom
+// endpoints. It also drops the variables of a parent Claude Code session, so
+// a server started from one does not hand the child its session.
+func subscriptionEnv(env []string) []string {
+	drop := []string{"ANTHROPIC_", "CLAUDE_CODE_", "CLAUDECODE", "CLAUDE_PID",
+		"CLOUD_ML_", "VERTEX_", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_",
+		"GCLOUD_", "AWS_", "OPENAI_API_KEY", "OPENAI_BASE_URL"}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		keep := true
+		for _, d := range drop {
+			if strings.HasPrefix(strings.ToUpper(name), d) {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // ---------- Advisor actions ----------------------------------------------------

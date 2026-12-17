@@ -286,7 +286,7 @@ func fetchHomes(hs HouseSearch) ([]Home, int, error) {
 		}
 		q["list_price"] = p
 	}
-	client := &http.Client{Timeout: 25 * time.Second}
+	client := outboundClient(25 * time.Second)
 	var out []Home
 	total := 0
 	for offset := 0; offset < homeMax; offset += homePageSize {

@@ -144,6 +144,7 @@ func (s *Server) homeTeam(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routeHomeTeam(mux *http.ServeMux) {
 	mux.HandleFunc("GET /home-team", s.homeTeam)
+	mux.HandleFunc("GET /home-team/nearby", s.homeTeamNearby)
 	mux.HandleFunc("POST /home-team/agents", s.agentSave)
 	mux.HandleFunc("POST /home-team/agents/{id}/update", s.agentSave)
 	mux.HandleFunc("POST /home-team/agents/{id}/delete", s.agentDelete)

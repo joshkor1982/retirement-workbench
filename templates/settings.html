@@ -24,6 +24,8 @@
         <input type="number" name="leave_days" step="0.5" min="-30" max="200" value="{{if .Settings.LeaveSet}}{{.Settings.LeaveDays}}{{end}}" placeholder="From your LES"></label>
       <label class="field"><span class="field-label">Balance As Of</span>
         <input type="date" name="leave_as_of" value="{{.Settings.LeaveAsOf}}"></label>
+      <label class="field"><span class="field-label">Leave Planned Before Terminal Leave (Days)</span>
+        <input type="number" name="leave_planned" step="0.5" min="0" max="200" value="{{if .Settings.LeavePlanned}}{{.Settings.LeavePlanned}}{{end}}" placeholder="0"></label>
       <label class="field"><span class="field-label">Monthly Budget Target</span>
         <input type="text" name="monthly_budget" value="" placeholder="6500.00"></label>
     </div>

@@ -3,7 +3,11 @@ package main
 // Sidebar navigation: grouped, in the order a soldier works through the
 // transition. Page keys match the names passed to page().
 
-import "html/template"
+import (
+	"html/template"
+	"sort"
+	"strings"
+)
 
 type navItem struct{ Page, Label, Href, Icon string }
 type navGroup struct {
@@ -79,5 +83,17 @@ var navIcons = map[string]string{
 // navIcon returns trusted, compile-time SVG markup; never user input.
 func navIcon(name string) template.HTML { return template.HTML(navIcons[name]) }
 
-// navIconsJSON hands the icon set to shell.js for card headers.
-func navIconsJSON() map[string]string { return navIcons }
+// navSymbols puts the icon set on the page once, so shell.js can point card
+// headers at an icon by name without building markup from text.
+func navSymbols() template.HTML {
+	names := make([]string, 0, len(navIcons))
+	for n := range navIcons {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(`<symbol id="rw-icon-` + n + `" viewBox="0 0 24 24">` + navIcons[n] + `</symbol>`)
+	}
+	return template.HTML(b.String())
+}

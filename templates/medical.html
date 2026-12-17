@@ -4,7 +4,7 @@
 <section class="card">
   <h2>Estimated Rating</h2>
   <details class="how-to"><summary>How This Works</summary>
-    <p class="hint">The Advisor reads your DBQs and medical records, plus the condition notes and symptom log, and rates each condition under 38 CFR Part 4 the way a C&amp;P examiner would. The combined percentage is computed with the VA's own combined-ratings math and bilateral factor, then rounded to the nearest ten. It is a planning estimate, not a decision - an accredited VSO files the claim. Re-run it after you upload new evidence.</p>
+    <p class="hint">The Advisor reads your DBQs and medical records, plus the condition notes and symptom log, and rates each condition under 38 CFR Part 4 the way a C&amp;P examiner would. A condition your records document that is not on your list yet is added to it and rated too. The combined percentage is computed with the VA's own combined-ratings math and bilateral factor, then rounded to the nearest ten. It is a planning estimate, not a decision - an accredited VSO files the claim. Re-run it after you upload new evidence.</p>
   </details>
   <div class="rating-wrap">
     {{if .Analysis}}
@@ -26,7 +26,7 @@
     <div class="rating-square r-none"><span class="rating-num">-</span><span class="rating-cap">not run</span></div>
     <div class="rating-body">
       {{if .AdvisorReady}}
-      <p class="hint">Add the conditions you intend to claim, upload your DBQs and records under Claim Evidence, then run the analysis. The Advisor rates each condition and computes the combined estimate.</p>
+      <p class="hint">Upload your DBQs and records under Claim Evidence, then run the analysis. The Advisor rates each condition on your list, adds any condition your records document that is not on it yet, and computes the combined estimate.</p>
       <form method="post" action="/medical/analyze" class="analyze-form"><button type="submit" class="primary">Analyze the Claim</button></form>
       {{else}}
       <p class="hint">Set up an Advisor provider in <a href="/settings">Settings</a> first - the analysis runs through it, on this machine.</p>
@@ -49,7 +49,7 @@
       <tbody>
       {{range .Analysis.Items}}
       <tr>
-        <td><b>{{.Name}}</b>{{if .Bilateral}} <span class="chip">Bilateral</span>{{end}}</td>
+        <td><b>{{.Name}}</b>{{if .Bilateral}} <span class="chip">Bilateral</span>{{end}}{{if .New}} <span class="chip">New From Records</span>{{end}}</td>
         <td class="nowrap">{{if .Code}}DC {{.Code}}{{else}}-{{end}}</td>
         <td class="num"><b>{{.Percent}}%</b></td>
         <td>{{.Rationale}}</td>
@@ -89,8 +89,8 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
 </section>
 
 {{define "evidence-list"}}
-<div class="evidence-list">
-  <h3 class="skill-area-name">{{.Title}} <span>{{len .Docs}}</span></h3>
+<details class="evidence-list">
+  <summary class="skill-area-name">{{.Title}} <span>{{len .Docs}}</span></summary>
   {{if .Docs}}
   <ul class="plain">
     {{range .Docs}}
@@ -103,9 +103,10 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
     {{end}}
   </ul>
   {{else}}<p class="hint">{{.Empty}}</p>{{end}}
-</div>
+</details>
 {{end}}
 
+<div class="conditions-grid">
 <section class="card" id="conditions">
   <h2>Conditions for the Claim</h2>
   <details class="how-to"><summary>How to Use</summary>
@@ -151,10 +152,11 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
   {{end}}{{end}}
   {{if .Conditions}}
   <table>
-    <thead><tr><th>Condition</th><th>In the Record</th><th>DBQ Studied</th><th>Notes</th><th></th></tr></thead>
+    <thead><tr><th>#</th><th>Condition</th><th>In the Record</th><th>DBQ Studied</th><th>Notes</th><th></th></tr></thead>
     <tbody>
-    {{range .Conditions}}
-    <tr>
+    {{range $i, $c := .Conditions}}{{$k := index $.Body.Key $i}}
+    <tr class="cond-row" id="cond-{{$k.N}}" data-cond="{{$k.N}}">
+      <td><button type="button" class="bm-num bm-link{{if $k.Rated}}{{if gt $k.Percent 0}} bm-rated{{end}}{{end}}" data-cond="{{$k.N}}" aria-label="Show {{.Name}} on the Body Map">{{$k.N}}</button></td>
       <td><b>{{.Name}}</b></td>
       <td><form method="post" action="/medical/conditions/{{.ID}}/toggle"><input type="hidden" name="field" value="documented">
         <button class="{{if .Documented}}tick{{end}}">{{if .Documented}}✓ Documented{{else}}Not Yet{{end}}</button></form></td>
@@ -164,7 +166,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
       <td><span class="row-actions"><button type="button" class="btn-edit" data-edit="{{.ID}}" aria-expanded="false">Edit</button><form method="post" action="/medical/conditions/{{.ID}}/delete"><button class="danger">Delete</button></form></span></td>
     </tr>
     <tr class="edit-row" id="edit-{{.ID}}" hidden>
-      <td colspan="5">
+      <td colspan="6">
         <form method="post" action="/medical/conditions/{{.ID}}/update" class="field-row">
           <label class="field field-grow"><span class="field-label">Condition</span>
             <input type="text" name="name" value="{{.Name}}" required></label>
@@ -179,6 +181,8 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
   </table>
   {{else}}<p class="hint">No conditions yet. Every ache you have normalized belongs on this list.</p>{{end}}
 </section>
+{{template "body-map" .Body}}
+</div>
 
 <section class="card">
   <h2>Medications</h2>
@@ -266,3 +270,83 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeBreakdo
   {{else}}<p class="hint">Empty. The habit matters more than the wording: date, condition, what happened.</p>{{end}}
 </section>
 {{template "foot" .}}
+
+{{define "body-map"}}
+<section class="card body-card" id="body-map">
+  <h2>Body Map</h2>
+  <p class="hint">Every condition on your claim list, where it is on your body. You see the figure from the front, so your left side is on the right.{{if .New}} {{.New}} found in your records by the last analysis.{{end}}</p>
+  {{if .Key}}
+  <svg class="body-svg" viewBox="0 0 200 446" role="img" aria-label="Body map with {{len .Key}} conditions">
+    <defs>
+      <radialGradient id="bm-glow" cx="50%" cy="40%" r="70%">
+        <stop offset="0" stop-color="currentColor" stop-opacity=".34"/>
+        <stop offset="1" stop-color="currentColor" stop-opacity=".10"/>
+      </radialGradient>
+    </defs>
+    <g class="bm-figure" fill="url(#bm-glow)">
+      <ellipse cx="100" cy="36" rx="17" ry="21"/>
+      <rect x="92" y="54" width="16" height="20" rx="5"/>
+      <path d="M70,80 Q100,70 130,80 L138,92 Q136,140 128,175 Q132,200 134,228 L66,228 Q68,200 72,175 Q64,140 62,92 Z"/>
+      <g id="bm-side">
+        <path d="M64,84 Q50,88 48,104 L40,170 L34,214 Q36,222 44,218 L56,172 L64,120 Z"/>
+        <ellipse cx="38" cy="226" rx="6" ry="9"/>
+        <path d="M68,224 L99,226 L97,300 L94,320 L92,400 L92,418 L80,418 L81,400 L78,320 L74,300 Q66,262 68,224 Z"/>
+        <ellipse cx="86" cy="428" rx="10" ry="7"/>
+      </g>
+      <use href="#bm-side" transform="translate(200,0) scale(-1,1)"/>
+    </g>
+    <g class="bm-bones" fill="none">
+      <path d="M100,58 V222" stroke-dasharray="3 3"/>
+      <path d="M84,96 Q100,104 116,96 M82,108 Q100,117 118,108 M83,120 Q100,129 117,120 M85,132 Q100,140 115,132"/>
+      <path d="M76,206 Q100,232 124,206"/>
+    </g>
+    {{range .Dots}}
+    <g data-cond="{{.N}}" tabindex="0" role="button" class="bm-dot{{if .Rated}}{{if gt .Percent 0}} bm-rated{{end}}{{end}}{{if .New}} bm-new{{end}}{{if .Animate}} bm-pop{{end}}"{{if .Animate}} style="animation-delay:{{printf "%.2f" .Delay}}s"{{end}}>
+      <title>{{.N}}. {{.Name}}{{if .Rated}} · {{.Percent}}%{{end}}</title>
+      <circle cx="{{.X}}" cy="{{.Y}}" r="7.5"/>
+      <text x="{{.X}}" y="{{.Y}}" dy="3">{{.N}}</text>
+    </g>
+    {{end}}
+  </svg>
+  <ol class="bm-key">
+    {{range .Key}}
+    <li data-cond="{{.N}}" class="bm-key-item{{if .New}} bm-key-new{{end}}"><span class="bm-num{{if .Rated}}{{if gt .Percent 0}} bm-rated{{end}}{{end}}">{{.N}}</span>
+      <span class="bm-name">{{.Name}}{{if not .Placed}} <span class="bm-general">whole body</span>{{end}}</span>
+      {{if .Rated}}<span class="bm-pct">{{.Percent}}%</span>{{end}}{{if .New}}<span class="chip">New</span>{{end}}</li>
+    {{end}}
+  </ol>
+  {{else}}
+  <p class="hint">Upload your DBQs and records, then Analyze the Claim. Each condition it finds shows up here.</p>
+  {{end}}
+</section>
+<script>
+// A dot, a key entry, and a table row share one number. Click any of them to
+// highlight all three; hover a row or key entry to light its dots.
+(function(){
+  var all = function(n){ return document.querySelectorAll('[data-cond="'+n+'"]'); };
+  var mark = function(n, cls, on){ all(n).forEach(function(el){ el.classList.toggle(cls, on); }); };
+  var picked = null;
+  function pick(n, from){
+    if (picked) mark(picked, 'bm-picked', false);
+    if (picked === n) { picked = null; return; }
+    picked = n; mark(n, 'bm-picked', true);
+    var row = document.getElementById('cond-'+n);
+    var target = from === 'row' ? document.getElementById('body-map') : row;
+    if (target && from !== 'key-row') target.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center'});
+  }
+  document.addEventListener('click', function(e){
+    var el = e.target.closest('.bm-dot, .bm-key-item, .bm-link');
+    if (!el) return;
+    pick(el.dataset.cond, el.classList.contains('bm-link') ? 'row' : 'map');
+  });
+  document.addEventListener('keydown', function(e){
+    var el = e.target.closest && e.target.closest('.bm-dot');
+    if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(el.dataset.cond, 'map'); }
+  });
+  document.querySelectorAll('.cond-row, .bm-key-item').forEach(function(el){
+    el.addEventListener('mouseenter', function(){ mark(el.dataset.cond, 'bm-hover', true); });
+    el.addEventListener('mouseleave', function(){ mark(el.dataset.cond, 'bm-hover', false); });
+  });
+})();
+</script>
+{{end}}

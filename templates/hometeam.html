@@ -1,20 +1,24 @@
 {{template "head" .}}
 <section class="card">
-  <h2>Find Your Team</h2>
+  <h2>Near You</h2>
   <details class="how-to"><summary>How to Use</summary>
-    <p class="hint">No official list says which agents or lenders are "VA qualified". Any VA-approved lender can make a VA loan, so get Loan Estimates from at least three (a bank, a credit union, and a mortgage company) on the same day and compare them below. For agents, ask whether they hold NAR's Military Relocation Professional (MRP) certification and how many VA buyers they have closed; sellers and listing agents sometimes steer away from VA offers, and an agent who knows the process keeps yours competitive. Searches use your Housing ZIP code{{if .Zip}} ({{.Zip}}){{end}}.</p>
+    <p class="hint">No official list says which agents or lenders are "VA qualified". Any VA-approved lender can make a VA loan, so get Loan Estimates from at least three (a bank, a credit union, and a mortgage company) on the same day and compare them below. For agents, ask whether they hold NAR's Military Relocation Professional (MRP) certification and how many VA buyers they have closed; sellers and listing agents sometimes steer away from VA offers, and an agent who knows the process keeps yours competitive. The cards below are real-estate offices, banks, and credit unions within about 15 miles of your Housing ZIP code{{if .Zip}} ({{.Zip}}){{end}}, from OpenStreetMap. They are offices, not individual agents: call or visit the site to ask for an agent with VA experience, then Track the office and fill in the agent's name. Find individual agents with reviews under More Searches.</p>
   </details>
-  <div class="grid2 team-links">
-    <div>
-      <h3 class="skill-area-name">Agents</h3>
-      <ul class="plain">{{range .AgentLinks}}<li class="team-link"><a href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Label}} ↗</b></a><span class="note">{{.Note}}</span></li>{{end}}</ul>
-      {{if not .Zip}}<p class="hint">Set a ZIP code on <a href="/housing">Housing</a> and the agent search opens right on it.</p>{{end}}
-    </div>
-    <div>
-      <h3 class="skill-area-name">VA Loans and Lenders</h3>
-      <ul class="plain">{{range .LenderLinks}}<li class="team-link"><a href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Label}} ↗</b></a><span class="note">{{.Note}}</span></li>{{end}}</ul>
-    </div>
+  <div id="team-nearby" data-src="/home-team/nearby">
+    <p class="status-line">{{if .Zip}}<span>Finding brokerages and lenders near {{.Zip}}…</span>{{else}}<span>Set a ZIP code on <a href="/housing">Housing</a> to see brokerages and lenders near it.</span>{{end}}</p>
   </div>
+  <details class="how-to team-more"><summary>More Searches and VA Loan Guides</summary>
+    <div class="grid2 team-links">
+      <div>
+        <h3 class="skill-area-name">Find Individual Agents</h3>
+        <ul class="plain">{{range .AgentLinks}}<li class="team-link"><a href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Label}} ↗</b></a><span class="note">{{.Note}}</span></li>{{end}}</ul>
+      </div>
+      <div>
+        <h3 class="skill-area-name">VA Loans and Lenders</h3>
+        <ul class="plain">{{range .LenderLinks}}<li class="team-link"><a href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Label}} ↗</b></a><span class="note">{{.Note}}</span></li>{{end}}</ul>
+      </div>
+    </div>
+  </details>
 </section>
 
 <section class="card" id="fee">
@@ -50,21 +54,28 @@
     <button type="submit" class="primary">Add</button>
   </form>
   {{if .Agents}}
-  <table>
-    <thead><tr><th>Agent</th><th>Brokerage</th><th>Contact</th><th>VA Buyers</th><th>Status</th><th></th></tr></thead>
-    <tbody>
+  <div class="team-grid">
     {{range .Agents}}
-    <tr>
-      <td>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Name}} ↗</b></a>{{else}}<b>{{.Name}}</b>{{end}}{{if .MRP}} <span class="chip">MRP</span>{{end}}{{if .Notes}}<span class="note">{{.Notes}}</span>{{end}}</td>
-      <td>{{.Brokerage}}</td><td>{{.Contact}}</td><td>{{.VADeals}}</td>
-      <td><span class="chip p-{{.Status}}">{{.Status}}</span></td>
-      <td><span class="row-actions"><button type="button" class="btn-edit" data-edit="{{.ID}}">Edit</button>
-        <form method="post" action="/home-team/agents/{{.ID}}/delete"><button class="danger">Delete</button></form></span></td>
-    </tr>
-    <tr class="edit-row" id="edit-{{.ID}}" hidden><td colspan="6">
+    <article class="team-card{{if eq .Status "chosen"}} team-chosen{{end}}">
+      <header class="team-card-head">
+        <div><b class="team-name">{{.Name}}</b>{{if .Brokerage}}{{if ne .Brokerage .Name}}<span class="team-sub">{{.Brokerage}}</span>{{end}}{{end}}</div>
+        <span class="chip p-{{.Status}}">{{.Status}}</span>
+      </header>
+      <div class="team-facts">
+        {{if .MRP}}<span class="chip">MRP Certified</span>{{end}}
+        {{if .VADeals}}<span><b>VA buyers:</b> {{.VADeals}}</span>{{end}}
+        {{if .Contact}}<span>{{.Contact}}</span>{{end}}
+        {{if .Notes}}<span class="note">{{.Notes}}</span>{{end}}
+      </div>
+      <footer class="team-card-foot">
+        {{if .URL}}<a class="btn" href="{{.URL}}" target="_blank" rel="noopener">Website ↗</a>{{end}}
+        <span class="row-actions"><button type="button" class="btn-edit" data-edit="{{.ID}}" aria-expanded="false">Edit</button>
+        <form method="post" action="/home-team/agents/{{.ID}}/delete"><button class="danger">Delete</button></form></span>
+      </footer>
+      <div class="team-edit" id="edit-{{.ID}}" hidden>
       <form method="post" action="/home-team/agents/{{.ID}}/update" class="field-row">
-        <label class="field"><span class="field-label">Name</span><input type="text" name="name" value="{{.Name}}" required></label>
-        <label class="field"><span class="field-label">Brokerage</span><input type="text" name="brokerage" value="{{.Brokerage}}"></label>
+        <label class="field field-grow"><span class="field-label">Name</span><input type="text" name="name" value="{{.Name}}" required></label>
+        <label class="field field-grow"><span class="field-label">Brokerage</span><input type="text" name="brokerage" value="{{.Brokerage}}"></label>
         <label class="field field-grow"><span class="field-label">Phone or Email</span><input type="text" name="contact" value="{{.Contact}}"></label>
         <label class="field field-grow"><span class="field-label">Profile Link</span><input type="text" name="url" value="{{.URL}}"></label>
         <label class="field field-grow"><span class="field-label">VA Buyers Closed</span><input type="text" name="va_deals" value="{{.VADeals}}"></label>
@@ -73,10 +84,10 @@
         <label class="field field-full"><span class="field-label">Notes</span><input type="text" name="notes" value="{{.Notes}}"></label>
         <button type="submit" class="primary">Save</button>
       </form>
-    </td></tr>
+      </div>
+    </article>
     {{end}}
-    </tbody>
-  </table>
+  </div>
   {{else}}<p class="hint">No agents yet. Interview two or three before you sign a buyer agreement.</p>{{end}}
   <details class="how-to"><summary>Questions to Ask an Agent</summary>
     <ul class="hint">
@@ -102,22 +113,31 @@
     <button type="submit" class="primary">Add</button>
   </form>
   {{if .Lenders}}
-  <table>
-    <thead><tr><th>Lender</th><th>NMLS</th><th class="num">Rate</th><th class="num">APR</th><th class="num">Closing Costs</th><th>Quoted</th><th>Status</th><th></th></tr></thead>
-    <tbody>
+  <div class="team-grid">
     {{range .Lenders}}
-    <tr{{if eq .ID $.BestAPR}} class="best-quote"{{end}}>
-      <td><b>{{.Name}}</b>{{if eq .ID $.BestAPR}} <span class="chip">Lowest APR</span>{{end}}<span class="note">{{.Kind}}{{if .Contact}} · {{.Contact}}{{end}}{{if .Notes}} · {{.Notes}}{{end}}</span></td>
-      <td>{{if .NMLS}}<a href="https://www.nmlsconsumeraccess.org/" target="_blank" rel="noopener" title="Search this ID on NMLS Consumer Access">{{.NMLS}} ↗</a>{{end}}</td>
-      <td class="num">{{if .Rate}}{{.Rate}}%{{end}}</td><td class="num">{{if .APR}}<b>{{.APR}}%</b>{{end}}</td>
-      <td class="num">{{if .Costs}}{{money .Costs}}{{end}}</td><td class="nowrap">{{.QuotedOn}}</td>
-      <td><span class="chip p-{{.Status}}">{{.Status}}</span></td>
-      <td><span class="row-actions"><button type="button" class="btn-edit" data-edit="{{.ID}}">Edit</button>
-        <form method="post" action="/home-team/lenders/{{.ID}}/delete"><button class="danger">Delete</button></form></span></td>
-    </tr>
-    <tr class="edit-row" id="edit-{{.ID}}" hidden><td colspan="8">
+    <article class="team-card{{if eq .ID $.BestAPR}} team-best{{end}}{{if eq .Status "chosen"}} team-chosen{{end}}">
+      <header class="team-card-head">
+        <div><b class="team-name">{{.Name}}</b><span class="team-sub">{{.Kind}}{{if .Contact}} · {{.Contact}}{{end}}</span></div>
+        <span class="chip p-{{.Status}}">{{.Status}}</span>
+      </header>
+      {{if eq .ID $.BestAPR}}<span class="chip team-best-chip">Lowest APR</span>{{end}}
+      <div class="team-quote">
+        <div><span class="gist-label">APR</span><b class="team-big">{{if .APR}}{{.APR}}%{{else}}-{{end}}</b></div>
+        <div><span class="gist-label">Rate</span><b>{{if .Rate}}{{.Rate}}%{{else}}-{{end}}</b></div>
+        <div><span class="gist-label">Closing Costs</span><b>{{if .Costs}}{{money .Costs}}{{else}}-{{end}}</b></div>
+      </div>
+      <div class="team-facts">
+        {{if .QuotedOn}}<span>Quoted {{.QuotedOn}}</span>{{end}}
+        {{if .NMLS}}<span>NMLS <a href="https://www.nmlsconsumeraccess.org/" target="_blank" rel="noopener" title="Search this ID on NMLS Consumer Access">{{.NMLS}} ↗</a></span>{{end}}
+        {{if .Notes}}<span class="note">{{.Notes}}</span>{{end}}
+      </div>
+      <footer class="team-card-foot">
+        <span class="row-actions"><button type="button" class="btn-edit" data-edit="{{.ID}}" aria-expanded="false">Edit</button>
+        <form method="post" action="/home-team/lenders/{{.ID}}/delete"><button class="danger">Delete</button></form></span>
+      </footer>
+      <div class="team-edit" id="edit-{{.ID}}" hidden>
       <form method="post" action="/home-team/lenders/{{.ID}}/update" class="field-row">
-        <label class="field"><span class="field-label">Lender</span><input type="text" name="name" value="{{.Name}}" required></label>
+        <label class="field field-grow"><span class="field-label">Lender</span><input type="text" name="name" value="{{.Name}}" required></label>
         {{$k := .Kind}}<label class="field"><span class="field-label">Type</span><select name="kind"><option{{if eq $k "Credit union"}} selected{{end}}>Credit union</option><option{{if eq $k "Bank"}} selected{{end}}>Bank</option><option{{if eq $k "Mortgage company"}} selected{{end}}>Mortgage company</option></select></label>
         <label class="field"><span class="field-label">NMLS ID</span><input type="text" name="nmls" value="{{.NMLS}}"></label>
         <label class="field field-grow"><span class="field-label">Loan Officer</span><input type="text" name="contact" value="{{.Contact}}"></label>
@@ -129,10 +149,10 @@
         <label class="field field-full"><span class="field-label">Notes</span><input type="text" name="notes" value="{{.Notes}}"></label>
         <button type="submit" class="primary">Save</button>
       </form>
-    </td></tr>
+      </div>
+    </article>
     {{end}}
-    </tbody>
-  </table>
+  </div>
   <p class="hint">Sorted by APR, lowest first. APR folds the rate and the lender's fees into one number, so it is the fairest single comparison for quotes pulled on the same day.</p>
   {{else}}<p class="hint">No quotes yet. Ask three lenders for a Loan Estimate on the same day and enter the rate, APR, and sections A plus B here.</p>{{end}}
   <details class="how-to"><summary>Questions to Ask a Lender</summary>
@@ -145,4 +165,57 @@
     </ul>
   </details>
 </section>
+<script>
+(function(){
+  var box = document.getElementById('team-nearby');
+  if (!box) return;
+  fetch(box.dataset.src).then(function(r){ return r.text(); }).then(function(html){ box.innerHTML = html; })
+    .catch(function(){ box.innerHTML = '<p class="warntext">Could not reach OpenStreetMap. Reload the page to try again.</p>'; });
+})();
+</script>
 {{template "foot" .}}
+
+{{define "team-nearby"}}
+{{if not .Zip}}
+<p class="hint">Set a ZIP code on <a href="/housing">Housing</a> to see brokerages and lenders near it.</p>
+{{else}}
+{{if .Err}}<p class="warntext">{{.Err}}</p>{{end}}
+{{if .Agents}}
+<h3 class="skill-area-name">Real-Estate Offices <span>{{len .Agents}}</span></h3>
+<div class="team-grid">{{range .AgentsShown}}{{template "nearby-card" (nearbyCard . "agents")}}{{end}}</div>
+{{if .AgentsMore}}<details class="team-more-cards"><summary>Show {{len .AgentsMore}} more</summary><div class="team-grid">{{range .AgentsMore}}{{template "nearby-card" (nearbyCard . "agents")}}{{end}}</div></details>{{end}}
+{{end}}
+{{if .Lenders}}
+<h3 class="skill-area-name">Banks and Credit Unions <span>{{len .Lenders}}</span></h3>
+<div class="team-grid">{{range .LendersShown}}{{template "nearby-card" (nearbyCard . "lenders")}}{{end}}</div>
+{{if .LendersMore}}<details class="team-more-cards"><summary>Show {{len .LendersMore}} more</summary><div class="team-grid">{{range .LendersMore}}{{template "nearby-card" (nearbyCard . "lenders")}}{{end}}</div></details>{{end}}
+{{end}}
+{{if and (not .Agents) (not .Lenders) (not .Err)}}<p class="hint">OpenStreetMap lists no real-estate offices or lenders within 15 miles of {{.Zip}}. Use More Searches below.</p>{{end}}
+<p class="hint">Offices near {{.Place}}, from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Phone numbers and websites appear only where someone mapped them.</p>
+{{end}}
+{{end}}
+
+{{define "nearby-card"}}{{$o := .O}}
+<article class="team-card team-nearby-card">
+  <header class="team-card-head">
+    <div><b class="team-name">{{$o.Name}}</b><span class="team-sub">{{$o.Kind}}{{if gt $o.Branches 1}} · {{$o.Branches}} offices nearby{{end}}</span></div>
+    <span class="team-miles">{{$o.Miles}} mi</span>
+  </header>
+  <div class="team-facts">
+    {{if $o.Address}}<span>{{$o.Address}}</span>{{end}}
+    {{if $o.Phone}}<a href="tel:{{$o.Phone}}">{{$o.Phone}}</a>{{end}}
+  </div>
+  <footer class="team-card-foot">
+    {{if $o.Website}}<a class="btn" href="{{$o.Website}}" target="_blank" rel="noopener">Website ↗</a>{{end}}
+    {{if $o.Tracked}}<span class="chip chip-ok">✓ Tracked</span>
+    {{else}}<form method="post" action="/home-team/{{.Kind}}">
+      <input type="hidden" name="name" value="{{$o.Name}}">
+      {{if eq .Kind "agents"}}<input type="hidden" name="brokerage" value="{{$o.Name}}"><input type="hidden" name="url" value="{{$o.Website}}">
+      {{else}}<input type="hidden" name="kind" value="{{$o.Kind}}">{{end}}
+      <input type="hidden" name="contact" value="{{$o.Phone}}">
+      <input type="hidden" name="notes" value="{{$o.Address}}{{if $o.Address}} · {{end}}{{$o.Miles}} mi away">
+      <button type="submit" class="primary">Track</button>
+    </form>{{end}}
+  </footer>
+</article>
+{{end}}

@@ -75,10 +75,11 @@ type Settings struct {
 	DebtFreeBy      string   `json:"debt_free_by"` // YYYY-MM-DD goal date
 	LeaveDays       float64  `json:"leave_days,omitempty"`
 	LeaveSet        bool     `json:"leave_set,omitempty"`
-	LeaveAsOf       string   `json:"leave_as_of,omitempty"` // YYYY-MM-DD the balance was read
-	RetSystem       string   `json:"ret_system,omitempty"`  // high3 | brs
-	PayGrade        string   `json:"pay_grade,omitempty"`   // e.g. E-8
-	PayRaise        float64  `json:"pay_raise,omitempty"`   // assumed raise for unpublished years; 0 = default
+	LeaveAsOf       string   `json:"leave_as_of,omitempty"`   // YYYY-MM-DD the balance was read
+	LeavePlanned    float64  `json:"leave_planned,omitempty"` // ordinary leave days still planned before terminal leave
+	RetSystem       string   `json:"ret_system,omitempty"`    // high3 | brs
+	PayGrade        string   `json:"pay_grade,omitempty"`     // e.g. E-8
+	PayRaise        float64  `json:"pay_raise,omitempty"`     // assumed raise for unpublished years; 0 = default
 	RetYears        float64  `json:"ret_years,omitempty"`
 	RetHigh3        int64    `json:"ret_high3_cents,omitempty"`
 	RetSBP          bool     `json:"ret_sbp,omitempty"`
@@ -133,6 +134,7 @@ type Todo struct {
 	Done   bool   `json:"done"`
 	Source string `json:"source"` // timeline | doc | manual
 	Phase  string `json:"phase,omitempty"`
+	Key    bool   `json:"key,omitempty"` // a big deadline: listed on the dashboard with days left
 }
 
 type Appointment struct {
@@ -160,6 +162,11 @@ type AnalyzedCondition struct {
 	Bilateral bool   `json:"bilateral"`
 	Code      string `json:"code,omitempty"`
 	Rationale string `json:"rationale"`
+	// New marks a condition the records document that was not on the claim
+	// list; the analysis adds it to the list.
+	New      bool   `json:"new,omitempty"`
+	Where    string `json:"where,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 type ClaimAnalysis struct {
@@ -622,7 +629,7 @@ func newApp(dataDir string) (*Server, http.Handler, error) {
 	funcs := template.FuncMap{
 		"navGroups":  func() []navGroup { return sideNav },
 		"navIcon":    navIcon,
-		"navIconSet": navIconsJSON,
+		"navSymbols": navSymbols,
 		"pageIcon": func(page string) string {
 			for _, g := range sideNav {
 				for _, it := range g.Items {
@@ -650,7 +657,8 @@ func newApp(dataDir string) (*Server, http.Handler, error) {
 			}
 			return t
 		},
-		"dollars": func(n int64) string { return money(n * 100) },
+		"dollars":    func(n int64) string { return money(n * 100) },
+		"nearbyCard": func(o NearbyOffice, kind string) map[string]any { return map[string]any{"O": o, "Kind": kind} },
 		"evList": func(title string, docs []Doc, empty string) map[string]any {
 			return map[string]any{"Title": title, "Docs": docs, "Empty": empty}
 		},
@@ -696,6 +704,7 @@ func newApp(dataDir string) (*Server, http.Handler, error) {
 	mux.HandleFunc("POST /todos/{id}/toggle", s.todoToggle)
 	mux.HandleFunc("POST /todos/{id}/update", s.todoUpdate)
 	mux.HandleFunc("POST /todos/{id}/delete", s.todoDelete)
+	mux.HandleFunc("POST /todos/{id}/key", s.todoKey)
 	mux.HandleFunc("GET /notes", s.notes)
 	mux.HandleFunc("POST /notes", s.noteAdd)
 	mux.HandleFunc("POST /notes/{id}/update", s.noteUpdate)
@@ -768,6 +777,7 @@ func newApp(dataDir string) (*Server, http.Handler, error) {
 	mux.HandleFunc("POST /skillbridge/leads", s.sbLeadAdd)
 	mux.HandleFunc("POST /skillbridge/leads/{id}/advance", s.sbLeadAdvance)
 	mux.HandleFunc("POST /skillbridge/leads/{id}/delete", s.sbLeadDelete)
+	mux.HandleFunc("POST /skillbridge/timeline/seed", s.sbTimelineSeed)
 	mux.HandleFunc("GET /skillbridge/memo", s.sbMemoPrint)
 	mux.HandleFunc("GET /skillbridge/memo.pdf", s.sbMemoPDF)
 	mux.HandleFunc("POST /jobs/prospects", s.prospectAdd)
@@ -1062,6 +1072,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		"VaPct": vaPct, "CondReady": condReady, "CondTotal": len(st.Conditions),
 		"VaEst":     st.Settings.VaEstimate,
 		"ResumePct": resumePct, "Prospects": len(st.Prospects),
+		"Bigs":        bigDeadlines(st.Todos, time.Now()),
 		"DaysToLeave": daysToLeave, "Week": week, "DaysToPTDY": daysToPTDY, "SB": buildSBView(st), "Leave": buildLeaveView(st, leaveDate),
 	})
 }
@@ -1386,6 +1397,92 @@ func (s *Server) todoToggle(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	http.Redirect(w, r, refererOr(r, "/todos"), http.StatusSeeOther)
+}
+
+// todoKey flags or unflags a to-do as a big deadline. It has its own route so
+// the edit form, which does not carry the flag, can never clear it.
+func (s *Server) todoKey(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	_ = s.store.mutate(func(st *State) {
+		for i := range st.Todos {
+			if st.Todos[i].ID == id {
+				st.Todos[i].Key = !st.Todos[i].Key
+			}
+		}
+	})
+	http.Redirect(w, r, refererOr(r, "/todos"), http.StatusSeeOther)
+}
+
+// bigDeadline is one flagged to-do on the dashboard, counted down in days.
+type bigDeadline struct {
+	ID          int
+	Title, Date string
+	Num         int    // days, always positive; the unit says which way
+	Unit, Class string // Class: over | soon | near | later
+}
+
+// bigDeadlines lists the open flagged to-dos, soonest first. A range item
+// (one with a start) counts down to its start, then to its end once begun.
+func bigDeadlines(todos []Todo, now time.Time) []bigDeadline {
+	today := localDay(now)
+	type keyed struct {
+		day time.Time
+		b   bigDeadline
+	}
+	var ks []keyed
+	for _, t := range todos {
+		if !t.Key || t.Done {
+			continue
+		}
+		target, verb := t.Due, "Due"
+		if t.Start != "" {
+			if sd, err := parseDay(t.Start); err == nil && daysBetween(today, sd) > 0 {
+				target, verb = t.Start, "Starts"
+			} else if t.Due != "" {
+				verb = "Ends"
+			}
+		}
+		d, err := parseDay(target)
+		if err != nil {
+			continue
+		}
+		n := daysBetween(today, d)
+		b := bigDeadline{ID: t.ID, Title: t.Title, Date: verb + " " + d.Format("Mon 2 Jan 2006"), Num: n}
+		switch {
+		case n < 0:
+			b.Num, b.Unit, b.Class = -n, plural(-n, "day")+" overdue", "over"
+		case n == 0:
+			b.Unit, b.Class = "today", "soon"
+		case verb == "Starts":
+			b.Unit = plural(n, "day") + " to start"
+		default:
+			b.Unit = plural(n, "day") + " left"
+		}
+		if b.Class == "" {
+			switch {
+			case n <= 14:
+				b.Class = "soon"
+			case n <= 60:
+				b.Class = "near"
+			default:
+				b.Class = "later"
+			}
+		}
+		ks = append(ks, keyed{d, b})
+	}
+	sort.SliceStable(ks, func(i, j int) bool { return ks[i].day.Before(ks[j].day) })
+	out := make([]bigDeadline, len(ks))
+	for i, k := range ks {
+		out[i] = k.b
+	}
+	return out
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func (s *Server) todoDelete(w http.ResponseWriter, r *http.Request) {
@@ -2795,6 +2892,7 @@ func (s *Server) medical(w http.ResponseWriter, r *http.Request) {
 		"AdvisorReady": st.aiReady(),
 		"Found":        st.Found,
 		"HaveRecords":  len(records)+len(dbqs)+len(other) > 0,
+		"Body":         bodyMap(st.Conditions, st.Analysis, r.URL.Query().Get("analyzed") == "1"),
 	})
 }
 
@@ -2861,8 +2959,9 @@ func (s *Server) medicalAnalyze(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/medical?err="+url.QueryEscape("Choose Claude or ChatGPT for the Advisor in Settings first. The analysis runs through it."), http.StatusSeeOther)
 		return
 	}
-	if len(st.Conditions) == 0 {
-		http.Redirect(w, r, "/medical?err="+url.QueryEscape("Add the conditions you intend to claim first; the analysis rates those against your evidence."), http.StatusSeeOther)
+	dbqNames, recNames, files, docsDir := s.claimEvidence(st)
+	if len(st.Conditions) == 0 && len(files) == 0 {
+		http.Redirect(w, r, "/medical?err="+url.QueryEscape("Add the conditions you intend to claim, or upload your DBQs and records, first. The analysis rates them against your evidence."), http.StatusSeeOther)
 		return
 	}
 
@@ -2881,7 +2980,6 @@ func (s *Server) medicalAnalyze(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(&ev, "- %s %s: %s\n", x.Date, x.Condition, x.Note)
 		}
 	}
-	dbqNames, recNames, files, docsDir := s.claimEvidence(st)
 	if len(dbqNames) > 0 {
 		fmt.Fprintf(&ev, "\nDBQs on file: %s\n", strings.Join(dbqNames, "; "))
 	}
@@ -2891,13 +2989,16 @@ func (s *Server) medicalAnalyze(w http.ResponseWriter, r *http.Request) {
 	if len(files) > 0 {
 		fmt.Fprintf(&ev, "\nRead these PDFs in %s before rating:\n- %s\n", docsDir, strings.Join(files, "\n- "))
 	}
-	ev.WriteString("\nRate ONLY the claimed conditions. Do not invent findings. Be realistic and conservative; label nothing as certain.")
+	ev.WriteString("\nRate every claimed condition, using its name exactly as written above. " +
+		"Then add any other condition the PDFs document (a diagnosis, an injury, or a finding on an exam, DBQ, or image) that is not on the claimed list: " +
+		"rate it too, set new to true, name it the way a claim would with the side when there is one, and give where you found it (document, and date or page) and the finding in one sentence. " +
+		"Do not list a claimed condition again under another name. Do not invent findings. Be realistic and conservative; label nothing as certain.")
 
 	sys := "You are an experienced VA Compensation & Pension examiner. You rate claimed conditions under 38 CFR Part 4 by the most appropriate diagnostic code, using only the evidence provided. " +
 		"Assign a realistic integer percent per condition. Mark bilateral true only for a paired left/right extremity condition. Give a one-sentence rationale citing the specific finding. " +
 		"This is a planning estimate for the veteran, not an official decision, and you never overstate the evidence."
 
-	prompt := sys + "\n\n" + ev.String() + "\n\nRespond with ONLY a JSON object: {\"conditions\":[{\"name\":str,\"percent\":int,\"bilateral\":bool,\"code\":str,\"rationale\":str}],\"summary\":str}. No prose, no code fence."
+	prompt := sys + "\n\n" + ev.String() + "\n\nRespond with ONLY a JSON object: {\"conditions\":[{\"name\":str,\"percent\":int,\"bilateral\":bool,\"code\":str,\"rationale\":str,\"new\":bool,\"where\":str,\"evidence\":str}],\"summary\":str}. No prose, no code fence."
 	out, err := askAIFunc(r.Context(), st.Settings.AdvisorProvider, prompt, docsDir)
 	if err != nil {
 		http.Redirect(w, r, "/medical?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
@@ -2911,7 +3012,18 @@ func (s *Server) medicalAnalyze(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/medical?err="+url.QueryEscape("The analysis came back unreadable. Try again."), http.StatusSeeOther)
 		return
 	}
-	items, summary := parsed.Conditions, parsed.Summary
+	// Drop a repeat of a condition already rated, so it is not counted twice.
+	var items []AnalyzedCondition
+	for _, it := range parsed.Conditions {
+		dup := false
+		for _, x := range items {
+			dup = dup || sameCondition(x.Name, it.Name)
+		}
+		if !dup {
+			items = append(items, it)
+		}
+	}
+	summary := parsed.Summary
 
 	combined := combinedRating(items)
 	an := &ClaimAnalysis{
@@ -2919,11 +3031,57 @@ func (s *Server) medicalAnalyze(w http.ResponseWriter, r *http.Request) {
 		Color: ratingColor(combined), Summary: summary, Items: items,
 		Provider: providerLabel(st.Settings.AdvisorProvider),
 	}
+	added := 0
 	_ = s.store.mutate(func(st *State) {
 		st.Analysis = an
 		st.Settings.VaEstimate = combined // the dashboard box mirrors the analysis
+		added = addAnalyzedConditions(st, items)
 	})
+	switch added {
+	case 0:
+	case 1:
+		flash(w, "ok", "Your records document 1 condition that was not on your list. It is added and rated.")
+	default:
+		flash(w, "ok", fmt.Sprintf("Your records document %d conditions that were not on your list. They are added and rated.", added))
+	}
 	http.Redirect(w, r, "/medical?analyzed=1", http.StatusSeeOther)
+}
+
+// addAnalyzedConditions puts the conditions the analysis found in the records
+// on the claim list, marked as in the record, with where they were found as
+// the note. A name already on the list is never added twice, and a matching
+// entry under Found in Your Records is taken off that list.
+func addAnalyzedConditions(st *State, items []AnalyzedCondition) int {
+	added := 0
+	for _, it := range items {
+		name := strings.TrimSpace(it.Name)
+		if !it.New || name == "" {
+			continue
+		}
+		dup := false
+		for _, c := range st.Conditions {
+			dup = dup || sameCondition(c.Name, name)
+		}
+		if dup {
+			continue
+		}
+		note := strings.TrimSpace(it.Evidence)
+		if w := strings.TrimSpace(it.Where); w != "" {
+			note = "Found in " + w + ": " + note
+		}
+		st.Conditions = append(st.Conditions, Condition{ID: st.id(), Name: name, Documented: true, Notes: note})
+		added++
+		if st.Found != nil {
+			var keep []FoundCondition
+			for _, f := range st.Found.Items {
+				if !sameCondition(f.Name, name) {
+					keep = append(keep, f)
+				}
+			}
+			st.Found.Items = keep
+		}
+	}
+	return added
 }
 
 // extractJSON pulls the first {...} object out of a text blob.
@@ -4031,7 +4189,7 @@ func usajobsSearch(cfg Settings, keyword string, extra url.Values) ([]jobHit, er
 	}
 	req.Header.Set("User-Agent", cfg.USAJobsEmail)
 	req.Header.Set("Authorization-Key", cfg.USAJobsKey)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := outboundClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -4273,6 +4431,11 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 				st.Settings.LeaveAsOf = asOf
 			}
 		}
+		if r.Form.Has("leave_planned") {
+			if v, _, err := parseLeaveDays(r.FormValue("leave_planned")); err == nil && v >= 0 {
+				st.Settings.LeavePlanned = v
+			}
+		}
 	})
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
@@ -4288,7 +4451,20 @@ func seedDemo(st *State) {
 	}
 	seedTimeline(st, rday)
 	st.Settings.TimelineSeeded = true
+	// The example soldier is on schedule: finish what is already due, and star
+	// three dates so the dashboard shows how big deadlines look.
+	day := time.Now().Format("2006-01-02")
+	for i := range st.Todos {
+		t := &st.Todos[i]
+		t.Done = t.Due < day
+		switch t.Title {
+		case "Enroll in SFL-TAP (DD Form 2648)", "Resume drafted and networking started", "Finish any certification your target jobs require":
+			t.Key = true
+		}
+	}
 	st.Settings.VaEstimate = 70
+	st.Settings.PayGrade, st.Settings.RetYears, st.Settings.RetSystem = "E-7", 20, "high3"
+	st.Settings.LeaveDays, st.Settings.LeaveSet, st.Settings.LeaveAsOf, st.Settings.LeavePlanned = 42.5, true, day, 10
 	st.Bills = []Bill{
 		{ID: st.id(), Name: "Rent", Amount: 180000},
 		{ID: st.id(), Name: "Car Payment", Amount: 45000},

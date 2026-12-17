@@ -2,7 +2,48 @@
 
 ## Unreleased
 
+## 1.0.0-beta.2 - 2026-12-17
+
+### Security
+- **Removed a Russian server from the map.** From 30 September to 17 December
+  2026 the source code used `maps.mail.ru`, run by a company in Russia, as a
+  backup when the main OpenStreetMap search server was busy. That server could
+  see the computer's IP address, the area being searched, the app's name and
+  this project's address. Nothing else from the app was sent. No published
+  download contained it. If you built ARW from source in that time, update.
+- ARW now refuses to contact any server that is not on an approved list, and a
+  test enforces it. `SECURITY.md` names each server, who runs it, and what it
+  receives.
+- Pages can load pictures only from the map and home-listing servers, and
+  nothing else from outside.
+- Restoring a backup writes only plain file names inside the documents folder,
+  on every system. Links back to a page can never lead outside the app.
+- Making a resume PDF no longer touches the computer's saved passwords.
+- Each download is tested on its own system, then published with signed proof
+  of where it was built.
+
 ### Added
+- Big Deadlines on the Dashboard: star any to-do and count down the days.
+- A SkillBridge timeline worked back from your retirement date, leave, PTDY,
+  and clearing days, with your rank group's limit and approval authority. It
+  warns when the dates do not fit, and can be added to your Timeline.
+- Leave planning: enter leave you still plan to take, and see whether the rest
+  covers your terminal leave.
+- Agents & Lenders shows real-estate offices, banks, and credit unions within
+  about 15 miles of your Housing ZIP code as cards, from OpenStreetMap (no
+  key), closest first, with address, phone, and website where mapped and the
+  number of branches nearby. Track copies an office into your list. Your
+  tracked agents and lenders are cards too, with the lowest APR ringed. The
+  outside searches and VA loan guides fold under More Searches.
+- A Body Map beside Conditions for the Claim: a see-through figure with a
+  numbered dot for each condition, placed by body region and side, gold when
+  it rates above 0%. Conditions the latest analysis found in your records
+  are ringed in green and pop in one at a time right after the analysis.
+  Each row in Conditions for the Claim carries its dot's number. Click a
+  dot, a key entry, or a row's number to highlight the row and its dots
+  together; hover a row to light its dots.
+- Claim Evidence lists (DBQs, Medical Records, Other Evidence) fold behind a
+  caret, closed by default, with the count showing.
 - An ARW logo: the letters in bold strokes with a gold star resting in the
   W's lowered middle. It leads the sidebar (following light and dark), the
   README, and, as the W and star alone, the browser tab icon.
@@ -104,6 +145,14 @@
   retire, from Open-Meteo. Works with a US ZIP code or any city worldwide.
 
 ### Changed
+- Analyze the Claim adds conditions your records document that are not on
+  your list yet, marked as in the record with where they were found, and
+  rates them with the rest. It reads your newest uploads first, up to 30
+  PDFs, so a note or DBQ you just added is always read.
+- The Advisor always runs on your signed-in Claude or ChatGPT plan. It
+  ignores API keys, Vertex AI, Bedrock, and cloud credentials in the
+  environment, and skips ~/.claude/settings.json, whose env block can point
+  Claude at Vertex AI or a service-account key.
 - Job search with no ZIP code searches the whole country (a new "Anywhere
   in the US" work type) instead of remote only; only a few dozen of USAJOBS's
   10,000-plus postings are fully remote, so most remote-only searches came

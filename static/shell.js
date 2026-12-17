@@ -210,7 +210,7 @@
   }
 
   // Card headers get an icon matched to their topic; anything unmatched
-  // takes its page's sidebar icon. Icons come from nav.go via #rw-icons.
+  // takes its page's sidebar icon. Icons come from nav.go, as symbols on the page.
   var HEAD_ICONS = [
     [/weather/i, 'weather'], [/numbers/i, 'chart'], [/week|appointment|calendar/i, 'calendar'], [/countdown|leave|clock/i, 'clock'],
     [/next up|to-do|one list|checklist|packet file/i, 'check'], [/note/i, 'note'],
@@ -222,9 +222,6 @@
     [/timeline/i, 'timeline'], [/settings|data|advisor/i, 'settings']
   ];
   function wireHeadIcons() {
-    var src = document.getElementById('rw-icons');
-    if (!src) return;
-    var icons; try { icons = JSON.parse(src.textContent); } catch (e) { return; }
     var fallback = document.body.dataset.pageIcon;
     document.querySelectorAll('main .card > h2, main .card > .job-results-head > h2').forEach(function (h) {
       if (h.querySelector('.h-icon')) return;
@@ -232,10 +229,12 @@
       // would otherwise match a topic word.
       var text = h.textContent, name = h.dataset.icon || fallback;
       for (var i = 0; !h.dataset.icon && i < HEAD_ICONS.length; i++) { if (HEAD_ICONS[i][0].test(text)) { name = HEAD_ICONS[i][1]; break; } }
-      if (!icons[name]) return;
+      if (!document.getElementById('rw-icon-' + name)) return;
       var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('class', 'h-icon');
-      svg.innerHTML = icons[name]; // trusted, compiled into the app
+      var use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', '#rw-icon-' + name);
+      svg.appendChild(use);
       h.insertBefore(svg, h.firstChild);
       h.classList.add('has-icon');
     });

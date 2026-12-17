@@ -32,7 +32,9 @@
       {{else}}<span class="gist-num">·</span><span class="gist-sub">Set your start date on <a href="/skillbridge#program">SkillBridge</a></span>{{end}}</div>
     <div class="gist-item"><span class="gist-label">Leave Days</span>
       {{if .Leave.Set}}<span class="gist-num">{{.Leave.Balance}}</span>
-      <span class="gist-sub">As of {{.Leave.AsOf}}{{if .Leave.AtTerminal}} · about {{.Leave.AtTerminal}} by terminal leave{{end}}</span>
+      <span class="gist-sub">Today, from {{.Leave.Read}} on {{.Leave.AsOf}}{{if .Leave.Planned}} · {{.Leave.Planned}} more planned{{end}}</span>
+      {{if .Leave.TermDays}}{{if .Leave.Short}}<span class="gist-sub gist-short">{{.Leave.TermDays}} days of terminal leave: {{.Leave.Short}} short by retirement</span>
+      {{else}}<span class="gist-sub">{{.Leave.TermDays}} days of terminal leave covered · {{.Leave.Spare}} to spare</span>{{end}}{{end}}
       {{if .Leave.Forfeit}}<span class="gist-sub gist-short">{{.Leave.Forfeit}} days lost at the 1 Oct cap unless you take leave first</span>{{end}}
       {{else}}<span class="gist-num">·</span><span class="gist-sub">Enter your balance in <a href="/settings">Settings</a></span>{{end}}</div>
     <div class="gist-item"><span class="gist-label">Tasks Complete</span>
@@ -58,6 +60,21 @@
   </div>
 </section>
 
+{{if .Bigs}}
+<section class="card big-deadlines">
+  <h2>Big Deadlines</h2>
+  <p class="hint">The major dates and the days you have left. Star or unstar any to-do on <a href="/todos">To-dos</a> to change this list.</p>
+  <ul class="plain">
+    {{range .Bigs}}
+    <li class="big-row big-{{.Class}}">
+      <span class="big-num">{{if eq .Unit "today"}}Today{{else}}{{.Num}}{{end}}</span>
+      <span class="big-unit">{{if ne .Unit "today"}}{{.Unit}}{{end}}</span>
+      <div><b>{{.Title}}</b><span class="due">{{.Date}}</span></div>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
 
 {{if .Week}}
 <section class="card week-banner">

@@ -150,7 +150,7 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range docs {
-		if err := extractTo(f, filepath.Join(incoming, path.Base(f.Name))); err != nil {
+		if err := extractTo(incoming, f); err != nil {
 			os.RemoveAll(incoming)
 			fail("a document would not unpack: " + err.Error())
 			return
@@ -185,13 +185,25 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func extractTo(f *zip.File, dst string) error {
+// extractTo unpacks one document into dir. The name comes from the zip, so it
+// must be a plain file name on every system, and os.Root refuses to write
+// outside dir whatever the name says.
+func extractTo(dir string, f *zip.File) error {
+	name := path.Base(f.Name)
+	if strings.ContainsAny(name, `/\\:`) || strings.Contains(name, "..") || !filepath.IsLocal(name) {
+		return fmt.Errorf("%q is not a plain file name", name)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	rc, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

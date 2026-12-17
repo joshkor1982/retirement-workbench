@@ -191,7 +191,8 @@ group. Downloads take about half a second.
 render as the app: only PDFs and images display, and everything else
 downloads under a sandbox policy. Keys never appear in page source.
 
-**Privacy.** Outbound traffic is opt-in and listed in the README. The app
+**Privacy.** Outbound traffic is opt-in, limited to the servers listed in
+[SECURITY.md](../SECURITY.md), and enforced in `outbound.go`. The app
 has no telemetry and no update check.
 
 **Time.** Due dates are calendar days in the person's own time zone.

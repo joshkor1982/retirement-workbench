@@ -143,6 +143,7 @@ func printToPDF(ctx context.Context, pageURL string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin,
 		"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 		"--user-data-dir="+filepath.Join(work, "profile"), // never touches your own browser profile
+		"--use-mock-keychain", "--password-store=basic",   // a PDF needs no saved passwords, so never open the keychain
 		"--no-pdf-header-footer", "--print-to-pdf-no-header",
 		"--virtual-time-budget=4000", // let the fonts load before printing
 		"--print-to-pdf="+out, pageURL)

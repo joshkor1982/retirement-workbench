@@ -2,8 +2,10 @@ ARW (Army Retirement Workbench)
 ================================
 
 1. Open ARW:
-     Mac:     double-click ARW.app. The first time, right-click it,
-              choose Open, then choose Open again.
+     Mac:     double-click ARW.app. The first time, choose Done on the
+              warning, open System Settings > Privacy & Security, scroll
+              down, and choose Open Anyway. On macOS 14 and older,
+              right-click ARW.app and choose Open instead.
      Windows: double-click arw.exe. If a blue SmartScreen box appears,
               choose More info, then Run anyway.
      Linux:   run ./arw in a terminal.

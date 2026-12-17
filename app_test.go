@@ -380,15 +380,34 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 func TestLeaveProjection(t *testing.T) {
 	day := func(s string) time.Time { d, _ := parseDay(s); return d }
-	// 58 days in mid-August crosses 1 October at 63: 3 days are lost, then
-	// four more months of accrual land at 70 by the start of terminal leave.
-	at, lost := projectLeave(58, day("2026-08-15"), day("2027-03-01"))
-	if at != 70 || lost != 3 {
-		t.Errorf("got %v at terminal leave, %v lost; want 70 and 3", at, lost)
+	// 58 days in mid-August: August and September credit at month end (63),
+	// 1 October cuts 3 days, then October through February add 12.5.
+	led := runLeaveLedger(58, day("2026-08-15"), time.Time{}, day("2027-02-28"), day("2026-08-15"), 0)
+	if led.Final != 72.5 || led.Forfeit != 3 {
+		t.Errorf("got %v by March, %v lost; want 72.5 and 3", led.Final, led.Forfeit)
 	}
 	// Under the cap: no loss.
-	if _, lost := projectLeave(20, day("2026-08-15"), day("2027-03-01")); lost != 0 {
-		t.Errorf("under the cap lost %v", lost)
+	if led := runLeaveLedger(20, day("2026-08-15"), time.Time{}, day("2027-02-28"), day("2026-08-15"), 0); led.Forfeit != 0 {
+		t.Errorf("under the cap lost %v", led.Forfeit)
+	}
+	// An August LES reading of 64 for a 1 December 2028 retirement, with 12
+	// days of leave planned and terminal leave from 20 September. September
+	// 2027 brings it to 66.5 and 1 October cuts it to 60. Eleven more months
+	// make 87.5, less the 12 days is 75.5 on 20 September 2028. Eleven days of
+	// terminal leave and a month's credit leave 67, and the second 1 October
+	// cuts 7 more. October and November charge 61 and credit 5, leaving 4.
+	led = runLeaveLedger(64, day("2027-08-31"), day("2028-09-20"), day("2028-11-30"), day("2027-11-20"), 12)
+	if led.Today != 62.5 || led.AtTerminal != 75.5 || led.Final != 4 || led.Forfeit != 7 {
+		t.Errorf("today %v, at terminal %v, final %v, lost %v; want 62.5, 75.5, 4, 7", led.Today, led.AtTerminal, led.Final, led.Forfeit)
+	}
+	// Viewed before the first cap, both losses are still ahead.
+	if led := runLeaveLedger(64, day("2027-08-31"), day("2028-09-20"), day("2028-11-30"), day("2027-09-15"), 12); led.Forfeit != 13.5 {
+		t.Errorf("upcoming loss %v, want 13.5", led.Forfeit)
+	}
+	var st State
+	st.Settings = Settings{RetirementDate: "2028-12-01", LeaveDays: 64, LeaveSet: true, LeaveAsOf: "2027-08-31", LeavePlanned: 12}
+	if v := buildLeaveView(st, "2028-09-20"); v.TermDays != 72 || v.Spare != "4" || v.AtTerminal != "75.5" {
+		t.Errorf("view: %+v", v)
 	}
 	for in, ok := range map[string]bool{"42.5": true, "": true, "abc": false, "500": false} {
 		if _, _, err := parseLeaveDays(in); (err == nil) != ok {
@@ -780,18 +799,63 @@ func TestResumeFontAndColor(t *testing.T) {
 	}
 }
 
-func TestHeaderIconsJSON(t *testing.T) {
+func TestHeaderIconsAreOnThePage(t *testing.T) {
 	j := newJourney(t)
 	_, body := j.get("/budget")
-	i := strings.Index(body, `id="rw-icons">`)
-	if i < 0 {
-		t.Fatal("no icon set on the page")
+	for _, want := range []string{"dollar", "sparkle"} {
+		if !strings.Contains(body, `<symbol id="rw-icon-`+want+`" viewBox="0 0 24 24"><`) {
+			t.Errorf("no %s icon on the page", want)
+		}
 	}
-	raw := body[i+len(`id="rw-icons">`):]
-	raw = raw[:strings.Index(raw, "</script>")]
-	var icons map[string]string
-	if err := json.Unmarshal([]byte(raw), &icons); err != nil || icons["dollar"] == "" || icons["sparkle"] == "" {
-		t.Errorf("icon JSON: %v (%d icons)", err, len(icons))
+}
+
+func TestSafeBackStaysInTheApp(t *testing.T) {
+	for back, want := range map[string]string{
+		"/jobs":                            "/jobs",
+		"/jobs?q=logistics":                "/jobs?q=logistics",
+		"/jobs/../learning":                "/jobs/../learning",
+		"/jobsite":                         "/jobs",
+		"":                                 "/jobs",
+		"/settings":                        "/jobs",
+		"//elsewhere.example/jobs/":        "/jobs",
+		`/\elsewhere.example/jobs/`:        "/jobs",
+		"https://elsewhere.example/jobs/x": "/jobs",
+		"javascript:alert(1)":              "/jobs",
+	} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(url.Values{"back": {back}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if got := safeBack(r, "/jobs", "/jobs/"); got != want {
+			t.Errorf("back=%q goes to %q, want %q", back, got, want)
+		}
+	}
+}
+
+func TestRestoreWritesOnlyPlainFileNames(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	names := []string{"docs/orders.pdf", `docs/..\..\evil.exe`, `docs/C:\evil.exe`, "docs/a:stream", `docs/sub\evil.exe`, "docs/.."}
+	for _, n := range names {
+		w, err := zw.Create(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("x"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil && zr == nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i, f := range zr.File {
+		if err := extractTo(dir, f); (err == nil) != (i == 0) {
+			t.Errorf("%s: %v", f.Name, err)
+		}
+	}
+	if got, _ := os.ReadDir(dir); len(got) != 1 || got[0].Name() != "orders.pdf" {
+		t.Errorf("wrote %v, want only orders.pdf", got)
 	}
 }
 
@@ -824,9 +888,9 @@ func TestMoneyClockWithoutDebt(t *testing.T) {
 }
 
 func TestWeatherPlacesFallBackToHousingZip(t *testing.T) {
-	st := State{Settings: Settings{WeatherHere: "Wiesbaden"}, Housing: &HouseSearch{Zip: "80903"}}
+	st := State{Settings: Settings{WeatherHere: "Lisbon"}, Housing: &HouseSearch{Zip: "80903"}}
 	got := weatherPlaces(st)
-	if len(got) != 2 || got[0][1] != "Wiesbaden" || got[1][1] != "80903" {
+	if len(got) != 2 || got[0][1] != "Lisbon" || got[1][1] != "80903" {
 		t.Errorf("places = %v", got)
 	}
 	if len(weatherPlaces(State{})) != 0 {
@@ -841,27 +905,25 @@ func TestPARWindowIsTwelveMonths(t *testing.T) {
 	}
 }
 
-func TestHigh3E8With22Years(t *testing.T) {
-	rd, _ := parseDay("2027-11-01")
-	h := calcHigh3("E-8", 22, rd, 3.0)
-	if !h.OK || h.From != "Nov 2024" || h.To != "Oct 2027" || h.Projected != 10 {
-		t.Fatalf("E-8 22 years: %+v", h)
+func TestHigh3E7With21Years(t *testing.T) {
+	rd, _ := parseDay("2027-12-01")
+	h := calcHigh3("E-7", 21, rd, 3.0)
+	if !h.OK || h.From != "Dec 2024" || h.To != "Nov 2027" || h.Projected != 11 {
+		t.Fatalf("E-7 21 years: %+v", h)
 	}
-	// Hand-check: the 36 months are Nov 2024 to Oct 2027. Service runs from
-	// 19 to 22 years, so the months use "over 18" and "over 20" on each
-	// year's table, and the 10 months of 2027 use 2026 plus 3%.
+	// Hand-check: the 36 months are Dec 2024 to Nov 2027. Service runs from
+	// 18 to 21 years, so the months use "over 18" and then "over 20" on each
+	// year's table, and the 11 months of 2027 use 2026 plus 3%.
 	var sum int64
 	add := func(n int, cents int64) { sum += int64(n) * cents }
-	add(2, basicPay[2024]["E-8"][18])  // Nov-Dec 2024, 19 years
-	add(10, basicPay[2025]["E-8"][18]) // Jan-Oct 2025, 19 years
-	add(2, basicPay[2025]["E-8"][20])  // Nov-Dec 2025, 20 years
-	add(10, basicPay[2026]["E-8"][20]) // Jan-Oct 2026, 20 years
-	add(2, basicPay[2026]["E-8"][20])  // Nov-Dec 2026, 21 years
-	add(10, int64(float64(basicPay[2026]["E-8"][20])*1.03+0.5))
+	add(1, basicPay[2024]["E-7"][18])  // Dec 2024, 18 years
+	add(12, basicPay[2025]["E-7"][18]) // all of 2025, 18 then 19 years
+	add(11, basicPay[2026]["E-7"][18]) // Jan-Nov 2026, 19 years
+	add(1, basicPay[2026]["E-7"][20])  // Dec 2026, 20 years
+	add(11, int64(float64(basicPay[2026]["E-7"][20])*1.03+0.5))
 	if want := (sum + 18) / 36; h.Amount != want {
 		t.Errorf("High-3 = %s, hand-check says %s", money(h.Amount), money(want))
 	}
-	t.Logf("E-8, 22 years, retiring Nov 1 2027: High-3 %s", money(h.Amount))
 	// The official 2026 E-8 row, straight from DFAS.
 	if basicPay[2026]["E-8"][20] != 699540 || basicPay[2026]["E-8"][22] != 730830 || basicPay[2026]["E-8"][30] != 806730 {
 		t.Error("2026 E-8 row does not match the DFAS table")
@@ -918,7 +980,7 @@ func TestFederalTax2026(t *testing.T) {
 func TestStateFromPlace(t *testing.T) {
 	for q, want := range map[string]string{
 		"80920": "CO", "35806": "AL", "20190": "VA", "20001": "DC", "98433": "WA", "00501": "NY",
-		"Colorado Springs, CO": "CO", "Huntsville, Alabama": "AL", "Wiesbaden, Germany": "", "Tampa": "",
+		"Colorado Springs, CO": "CO", "Huntsville, Alabama": "AL", "Lisbon, Portugal": "", "Tampa": "",
 	} {
 		if got := stateFromPlace(q); got != want {
 			t.Errorf("stateFromPlace(%q) = %q, want %q", q, got, want)
@@ -942,7 +1004,7 @@ func TestStateDataCoversEveryState(t *testing.T) {
 
 func TestRetireTaxByState(t *testing.T) {
 	// $4,000 a month retired pay, single, under 55: $48,000 a year.
-	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", BirthYear: 1985}}
+	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", BirthYear: 1985}}
 	tax := func(state string) retireTax {
 		st.Settings.TaxState = state
 		return estimateRetirePay(st).Tax
@@ -987,7 +1049,7 @@ func TestRetireTaxByState(t *testing.T) {
 
 func TestRetireTaxWithCivilianJob(t *testing.T) {
 	// $4,000 a month retired pay ($48,000) plus a $60,000 job, single.
-	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", BirthYear: 1985, CivSalary: 6000000}}
+	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", BirthYear: 1985, CivSalary: 6000000}}
 	tax := func(state string) retireTax {
 		st.Settings.TaxState = state
 		return estimateRetirePay(st).Tax
@@ -1031,9 +1093,9 @@ func TestJourneyCivilianSalary(t *testing.T) {
 }
 
 func TestHealthCosts(t *testing.T) {
-	// E-8 retiring Nov 2027 after 22 years joined in 2005: Group A. Married
+	// E-7 retiring Dec 2027 after 21 years joined in 2006: Group A. Married
 	// with two children: family Prime, $765 a year.
-	s := Settings{RetirementDate: "2027-11-01", RetYears: 22, RetSpouse: true, RetKids: 2}
+	s := Settings{RetirementDate: "2027-12-01", RetYears: 21, RetSpouse: true, RetKids: 2}
 	h := estimateHealth(s)
 	if h.Group != "A" || h.Plan != "prime" || h.Tricare != 6375 || h.Dental != 11369 || h.Vision != 3012 || h.Total != 6375+11369+3012 {
 		t.Errorf("family Prime, Group A: %+v", h)
@@ -1053,7 +1115,7 @@ func TestHealthCosts(t *testing.T) {
 	if h.Vision != 0 || h.Total != 3790+25000 {
 		t.Errorf("no TRICARE: %+v", h)
 	}
-	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", MonthlyIncome: 500000}}
+	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", MonthlyIncome: 500000}}
 	p := estimateRetirePay(st)
 	if p.TakeHome != p.Tax.AfterTax-p.Health.Total || p.Change != p.TakeHome-500000 {
 		t.Errorf("take-home does not add up: %d after tax, %d health, %d take-home", p.Tax.AfterTax, p.Health.Total, p.TakeHome)
@@ -1691,7 +1753,7 @@ func TestItemizeHomeAndRV(t *testing.T) {
 	}
 	// Married, $4,000 a month retired pay in Alabama (exempt), 60% rating
 	// (no funding fee), $350,000 home at 6.25%, $1,800 property tax.
-	s := Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", RetSpouse: true, VaEstimate: 60, TaxState: "AL",
+	s := Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", RetSpouse: true, VaEstimate: 60, TaxState: "AL",
 		OwnHome: true, HomePrice: 35000000, HomeRate: 6.25, PropTax: 180000}
 	tax := estimateRetirePay(State{Settings: s}).Tax
 	// 21,759 interest + 1,800 property tax = 23,559, under the $32,200 standard.
@@ -1724,7 +1786,7 @@ func TestItemizeHomeAndRV(t *testing.T) {
 }
 
 func TestHomePlanUsesQuotesAndSavings(t *testing.T) {
-	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", OwnHome: true,
+	st := State{Settings: Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", OwnHome: true,
 		HomePrice: 30000000, HomeDown: 0, PropTax: 120000, HomeIns: 144000},
 		Lenders: []Lender{{Name: "Big Bank", Rate: "6.5", Costs: 500000}, {Name: "Local CU", Rate: "6.25", Costs: 390000}},
 		Savings: []SavingsEntry{{ID: 1, Date: "2026-09-01", Amount: 1000000}}}
@@ -1746,7 +1808,7 @@ func TestHomePlanUsesQuotesAndSavings(t *testing.T) {
 }
 
 func TestCarLoanInterestDeduction(t *testing.T) {
-	base := Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-11-01", RetSpouse: true, VaEstimate: 60, TaxState: "AL",
+	base := Settings{RetYears: 20, RetHigh3: 800000, RetirementDate: "2027-12-01", RetSpouse: true, VaEstimate: 60, TaxState: "AL",
 		OwnCar: true, CarLoan: 3200000, CarRate: 6.9, CarYears: 6, CarNew: true, CarUS: true}
 	in := firstYearInterest(32000, 6.9, 6)
 	tx := estimateRetirePay(State{Settings: base}).Tax
@@ -1837,5 +1899,367 @@ func TestJourneyEmployerPick(t *testing.T) {
 	_, body := j.get("/jobs?q=systems+engineer&zip=35801&radius=25&mode=both")
 	if len(searched) != 2 || !strings.Contains(body, "https://example.com/caci") || !strings.Contains(body, "Defense Contractors Searched (2 of") {
 		t.Errorf("searched %v; page shows contractor jobs: %v", searched, strings.Contains(body, "example.com/caci"))
+	}
+}
+
+func TestSubscriptionEnvDropsKeysAndVertex(t *testing.T) {
+	in := []string{"HOME=/h", "PATH=/bin", "ANTHROPIC_API_KEY=x", "CLAUDE_CODE_USE_VERTEX=1",
+		"GOOGLE_APPLICATION_CREDENTIALS=/sa-key.json", "CLOUD_ML_REGION=global",
+		"AWS_PROFILE=p", "OPENAI_API_KEY=y", "CLAUDECODE=1"}
+	got := subscriptionEnv(in)
+	if strings.Join(got, ",") != "HOME=/h,PATH=/bin" {
+		t.Fatalf("subscriptionEnv kept %v", got)
+	}
+}
+
+func TestAnalyzeAddsConditionsFromRecords(t *testing.T) {
+	j := newJourney(t)
+	var prompt string
+	askAIFunc = func(_ context.Context, _, p, _ string) (string, error) {
+		prompt = p
+		return `{"conditions":[
+			{"name":"Tinnitus","percent":10,"rationale":"Constant ringing."},
+			{"name":"Pes planus, left foot","percent":10,"code":"5276","rationale":"Flat arch on weight-bearing film.","new":true,"where":"foot_xray.pdf","evidence":"Loss of arch height."},
+			{"name":"tinnitus","percent":10,"rationale":"Repeat.","new":true}],"summary":"Two conditions."}`, nil
+	}
+	defer func() { askAIFunc = askAI }()
+	_ = j.app.store.mutate(func(st *State) {
+		st.Settings.AdvisorProvider = "claude"
+		for i := 0; i < 40; i++ {
+			st.Docs = append(st.Docs, Doc{ID: st.id(), Name: "old_" + strconv.Itoa(i) + ".pdf", File: "docs/old.pdf", Kind: "dbq"})
+		}
+		st.Docs = append(st.Docs, Doc{ID: st.id(), Name: "newest_note.pdf", File: "docs/new.pdf", Kind: "medical"})
+		st.Conditions = append(st.Conditions, Condition{ID: st.id(), Name: "Tinnitus"})
+		st.Found = &ConditionScan{Items: []FoundCondition{{Name: "Pes planus, left foot"}, {Name: "Lumbar strain"}}}
+	})
+	j.post("/medical/analyze", nil)
+	if !strings.Contains(prompt, "newest_note.pdf") {
+		t.Error("the newest upload was left out of the PDFs to read")
+	}
+	st := j.app.store.snapshot()
+	if len(st.Conditions) != 2 {
+		t.Fatalf("conditions = %+v, want Tinnitus plus the foot only", st.Conditions)
+	}
+	c := st.Conditions[1]
+	if c.Name != "Pes planus, left foot" || !c.Documented || !strings.Contains(c.Notes, "foot_xray.pdf") {
+		t.Errorf("added condition = %+v", c)
+	}
+	if st.Analysis == nil || st.Analysis.Combined != 20 {
+		t.Errorf("analysis = %+v, want the new condition rated in the combined 20%%", st.Analysis)
+	}
+	if len(st.Found.Items) != 1 || st.Found.Items[0].Name != "Lumbar strain" {
+		t.Errorf("found list = %+v, want the added foot taken off", st.Found.Items)
+	}
+}
+
+func TestBodyMapPlacesConditions(t *testing.T) {
+	cases := []struct {
+		name  string
+		sides []int
+		y     float64
+	}{
+		{"Headaches", []int{0}, 30},
+		{"Tinnitus", []int{-1, 1}, 38},
+		{"Heel spur, left foot", []int{1}, 428},
+		{"Bilateral sciatica", []int{-1, 1}, 262},
+		{"Lower back pain, chronic", []int{0}, 190},
+		{"Neck and upper back strain", []int{0}, 74},
+		{"Right knee pain + trouble on stairs", []int{-1}, 312},
+		{"Shin splints, left leg", []int{1}, 360},
+		{"Hypertension", []int{0}, 116},
+		{"Bilateral hip strain", []int{-1, 1}, 218},
+		{"Sleep apnea (suspected)", []int{0}, 58},
+	}
+	for _, c := range cases {
+		rg, sides, ok := regionFor(c.name)
+		if !ok || rg.at.Y != c.y || strconv.Itoa(len(sides)) != strconv.Itoa(len(c.sides)) || sides[0] != c.sides[0] {
+			t.Errorf("%s: region y %v sides %v ok %v, want y %v sides %v", c.name, rg.at.Y, sides, ok, c.y, c.sides)
+		}
+	}
+	if _, _, ok := regionFor("Eczema"); ok {
+		t.Error("a general condition got a body region")
+	}
+	bm := bodyMap([]Condition{{Name: "Tinnitus"}, {Name: "Ankle sprain, left"}},
+		&ClaimAnalysis{Items: []AnalyzedCondition{{Name: "Ankle sprain, left", Percent: 10, New: true}}}, true)
+	if len(bm.Dots) != 3 || bm.New != 1 || !bm.Dots[2].Animate || bm.Dots[2].X != 113 || bm.Dots[0].Animate {
+		t.Errorf("body map = %+v", bm)
+	}
+}
+
+func TestHomeTeamNearbyCards(t *testing.T) {
+	j := newJourney(t)
+	teamGeocode = func(string) (wxPlace, error) { return wxPlace{Label: "Springfield, IL", Lat: 34.73, Lon: -86.59}, nil }
+	overpassFunc = func(q string) ([]byte, error) {
+		if strings.Contains(q, "estate_agent") {
+			return []byte(`{"elements":[
+				{"lat":34.80,"lon":-86.59,"tags":{"name":"Sample Realty"}},
+				{"lat":34.74,"lon":-86.59,"tags":{"name":"Example Realty","phone":"+1-555-010-0100","website":"realty.example.com","addr:housenumber":"1","addr:street":"Main St"}},
+				{"lat":34.75,"lon":-86.59,"tags":{"name":"Example Homes at Sample Hills"}}]}`), nil
+		}
+		return []byte(`{"elements":[
+			{"lat":34.90,"lon":-86.59,"tags":{"name":"Example Federal Credit Union","phone":"+1-555-010-0199"}},
+			{"lat":34.74,"lon":-86.59,"tags":{"name":"Example Federal Credit Union"}},
+			{"lat":34.76,"lon":-86.59,"tags":{"name":"Sample Bank"}},
+			{"lat":34.77,"lon":-86.59,"tags":{"name":"Sample;Bank"}}]}`), nil
+	}
+	defer func() { overpassFunc, teamGeocode = overpassQuery, wxGeocode }()
+	_ = j.app.store.mutate(func(st *State) {
+		st.Housing = &HouseSearch{Zip: "62701"}
+		st.Lenders = append(st.Lenders, Lender{ID: st.id(), Name: "Sample Bank"})
+	})
+	_, body := j.get("/home-team/nearby")
+	for _, want := range []string{"Example Realty", "1 Main St", "https://realty.example.com", "Sample Realty", "2 offices nearby", "555-010-0199", "✓ Tracked"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("nearby cards missing %q", want)
+		}
+	}
+	if strings.Count(body, `team-name">Sample Bank`) != 1 || strings.Contains(body, ";Bank") {
+		t.Error("Regions and Sample;Bank were not merged into one card")
+	}
+	if strings.Contains(body, "Example Homes") {
+		t.Error("a homebuilder showed as a real-estate office")
+	}
+	if strings.Index(body, "Example Realty") > strings.Index(body, "Sample Realty") {
+		t.Error("offices are not closest first")
+	}
+	// Track copies the office into the list.
+	j.post("/home-team/agents", url.Values{"name": {"Example Realty"}, "brokerage": {"Example Realty"}, "contact": {"+1-555-010-0100"}, "url": {"https://realty.example.com"}})
+	if _, body := j.get("/home-team"); !strings.Contains(body, `class="team-card`) || !strings.Contains(body, "555-010-0100") {
+		t.Error("the tracked agent is not shown as a card")
+	}
+}
+
+func TestSBTimelineFromRetirementDate(t *testing.T) {
+	st := State{}
+	st.Settings.RetirementDate = "2028-12-01"
+	st.Settings.LeaveDays = 50
+
+	ms := sbTimeline(st)
+	if len(ms) == 0 {
+		t.Fatal("no milestones from a valid retirement date")
+	}
+	for i := 1; i < len(ms); i++ {
+		if ms[i].Due.Before(ms[i-1].Due) {
+			t.Fatalf("milestones out of order: %q after %q", ms[i-1].Title, ms[i].Title)
+		}
+	}
+	rd, _ := parseDay(st.Settings.RetirementDate)
+	open := rd.AddDate(0, 0, -180)
+	var prog *sbMilestone
+	for i := range ms {
+		if !ms[i].Start.IsZero() {
+			prog = &ms[i]
+		}
+	}
+	if prog == nil {
+		t.Fatal("no program range milestone")
+	}
+	// No rank set: the conservative CAT III window of 60 days.
+	if got := daysBetween(prog.Start, prog.Due) + 1; got != 60 {
+		t.Fatalf("program runs %d days, want 60", got)
+	}
+	if prog.Start.Before(open) {
+		t.Fatalf("program starts %s, before the window opens %s", prog.Start, open)
+	}
+	// The program ends the day before terminal leave starts.
+	tl := rd.AddDate(0, 0, -50)
+	if !prog.Due.Equal(tl.AddDate(0, 0, -1)) {
+		t.Fatalf("program ends %s, want the day before terminal leave %s", prog.Due, tl)
+	}
+
+	// A saved plan's dates override the suggestion.
+	st.SkillBridge = &SBPlan{Company: "Example Logistics Co.", Start: "2028-08-01", End: "2028-09-15", Rank: "SFC"}
+	ms = sbTimeline(st)
+	for _, m := range ms {
+		if !m.Start.IsZero() {
+			if m.Start.Format("2006-01-02") != "2028-08-01" || m.Due.Format("2006-01-02") != "2028-09-15" {
+				t.Fatalf("plan dates not honored: %s to %s", m.Start, m.Due)
+			}
+		}
+	}
+}
+
+func TestSBCategory(t *testing.T) {
+	for rank, want := range map[string]int{"SPC": 120, "SGT": 120, "SSG": 90, "SFC": 90, "CW3": 90, "CPT": 90, "MSG": 60, "1SG": 60, "SGM": 60, "MAJ": 60, "": 60} {
+		if _, got, _ := sbCategory(rank); got != want {
+			t.Fatalf("sbCategory(%q) = %d days, want %d", rank, got, want)
+		}
+	}
+}
+
+func TestSBTimelineFromDeparture(t *testing.T) {
+	st := State{}
+	st.Settings.RetirementDate = "2028-12-01"
+	st.Settings.LeaveDays = 50 // banked tracker; the plan below overrides it
+	st.SkillBridge = &SBPlan{Company: "Example Logistics Co.", Rank: "SFC",
+		Depart: "2028-09-02", PTDYDays: 20, LeavePlan: 63}
+
+	start, end, depart, ok := sbSuggest(st, 90)
+	if !ok {
+		t.Fatal("no suggestion")
+	}
+	if got := depart.Format("2006-01-02"); got != "2028-09-02" {
+		t.Fatalf("depart %s, want 2028-09-02", got)
+	}
+	// The window opens 2028-06-04 and the program must end 2028-09-01:
+	// exactly 90 days, zero slack.
+	if got := start.Format("2006-01-02"); got != "2028-06-04" {
+		t.Fatalf("start %s, want 2028-06-04", got)
+	}
+	if got := end.Format("2006-01-02"); got != "2028-09-01" {
+		t.Fatalf("end %s, want 2028-09-01", got)
+	}
+
+	var signOut, tl bool
+	for _, m := range sbTimeline(st) {
+		switch {
+		case strings.HasPrefix(m.Title, "Sign out"):
+			signOut = true
+			if got := m.Due.Format("2006-01-02"); got != "2028-09-02" {
+				t.Fatalf("sign out %s, want 2028-09-02", got)
+			}
+		case m.Title == "Terminal leave starts":
+			tl = true
+			if got := m.Due.Format("2006-01-02"); got != "2028-09-22" {
+				t.Fatalf("terminal leave %s, want 2028-09-22 (20 PTDY after sign out)", got)
+			}
+		}
+	}
+	if !signOut || !tl {
+		t.Fatal("missing sign-out or terminal-leave milestone")
+	}
+
+	// 20 + 63 covers through Nov 23; retirement is Dec 1: warn 7 days short.
+	st.SkillBridge.Start, st.SkillBridge.End = "2028-06-04", "2028-09-01"
+	v := buildSBView(st)
+	found := false
+	for _, w := range v.Warnings {
+		if strings.Contains(w, "7 days short") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no coverage-gap warning; got %v", v.Warnings)
+	}
+}
+
+func TestSBClearingSqueezesTheProgram(t *testing.T) {
+	st := State{}
+	st.Settings.RetirementDate = "2028-12-01"
+	st.SkillBridge = &SBPlan{Company: "Example Logistics Co.", Rank: "SFC",
+		Depart: "2028-09-02", PTDYDays: 20, LeavePlan: 63, ClearDays: 10}
+
+	// 2028-09-02 is a Saturday: clearing is Mon Aug 21 through Fri Sep 1,
+	// so the program must end Sun Aug 20; the window clamp leaves 78 days.
+	first, last := clearingWindow(mustDay(t, "2028-09-02"), 10)
+	if got := first.Format("2006-01-02"); got != "2028-08-21" {
+		t.Fatalf("clearing starts %s, want 2028-08-21", got)
+	}
+	if got := last.Format("2006-01-02"); got != "2028-09-01" {
+		t.Fatalf("clearing ends %s, want 2028-09-01", got)
+	}
+	start, end, _, ok := sbSuggest(st, 90)
+	if !ok {
+		t.Fatal("no suggestion")
+	}
+	if got := start.Format("2006-01-02"); got != "2028-06-04" {
+		t.Fatalf("start %s, want 2028-06-04 (window clamp)", got)
+	}
+	if got := end.Format("2006-01-02"); got != "2028-08-20" {
+		t.Fatalf("end %s, want 2028-08-20", got)
+	}
+
+	// The squeezed plan warns 78 of 90, and a plan running into clearing warns.
+	st.SkillBridge.Start, st.SkillBridge.End = "2028-06-04", "2028-08-20"
+	var squeeze bool
+	for _, w := range buildSBView(st).Warnings {
+		if strings.Contains(w, "Only 78 of your 90 allowed days fit") {
+			squeeze = true
+		}
+	}
+	if !squeeze {
+		t.Fatalf("no squeeze warning; got %v", buildSBView(st).Warnings)
+	}
+	st.SkillBridge.End = "2028-09-01"
+	var overlap bool
+	for _, w := range buildSBView(st).Warnings {
+		if strings.Contains(w, "overlaps clearing") {
+			overlap = true
+		}
+	}
+	if !overlap {
+		t.Fatalf("no clearing-overlap warning; got %v", buildSBView(st).Warnings)
+	}
+}
+
+func mustDay(t *testing.T, s string) time.Time {
+	t.Helper()
+	d, err := parseDay(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestBigDeadlinesCountDown(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.Local)
+	todos := []Todo{
+		{ID: 1, Title: "Overdue", Due: "2026-12-05", Key: true},
+		{ID: 2, Title: "Program", Start: "2027-06-01", Due: "2027-08-15", Key: true},
+		{ID: 3, Title: "Soon", Due: "2026-12-08", Key: true},
+		{ID: 4, Title: "Not flagged", Due: "2026-12-09"},
+		{ID: 5, Title: "Done", Due: "2026-12-10", Key: true, Done: true},
+		{ID: 6, Title: "Today", Due: "2026-12-07", Key: true},
+		{ID: 7, Title: "Under way", Start: "2026-12-01", Due: "2026-12-31", Key: true},
+	}
+	got := bigDeadlines(todos, now)
+	want := []struct {
+		title, unit, class string
+		num                int
+	}{
+		{"Overdue", "days overdue", "over", 2},
+		{"Today", "today", "soon", 0},
+		{"Soon", "day left", "soon", 1},
+		{"Under way", "days left", "near", 24},
+		{"Program", "days to start", "later", 176},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d deadlines, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.Title != w.title || g.Unit != w.unit || g.Class != w.class || g.Num != w.num {
+			t.Errorf("%d: got %s %d %q %s, want %s %d %q %s", i, g.Title, g.Num, g.Unit, g.Class, w.title, w.num, w.unit, w.class)
+		}
+	}
+	if got[4].Date != "Starts Tue 1 Jun 2027" {
+		t.Errorf("range date label: %q", got[4].Date)
+	}
+}
+
+func TestJourneyStarAToDoOntoTheDashboard(t *testing.T) {
+	j := newJourney(t)
+	due := time.Now().AddDate(0, 0, 10).Format("2006-01-02")
+	j.post("/todos", url.Values{"title": {"Packet to the CSP office"}, "due": {due}})
+	id := j.app.store.snapshot().Todos[len(j.app.store.snapshot().Todos)-1].ID
+	if _, body := j.get("/"); strings.Contains(body, "Big Deadlines") {
+		t.Fatal("dashboard shows Big Deadlines before anything is starred")
+	}
+	if code := j.post("/todos/"+itoa(id)+"/key", nil); code != 303 {
+		t.Fatalf("star: %d", code)
+	}
+	_, body := j.get("/")
+	if !strings.Contains(body, "Big Deadlines") || !strings.Contains(body, "Packet to the CSP office") || !strings.Contains(body, "days left") {
+		t.Fatalf("starred to-do missing from the dashboard: %s", firstN(body, 400))
+	}
+	// Editing the to-do must not clear the star: the edit form does not carry it.
+	j.post("/todos/"+itoa(id)+"/update", url.Values{"title": {"Packet to the CSP Virtual Center"}, "due": {due}})
+	if _, body := j.get("/"); !strings.Contains(body, "Packet to the CSP Virtual Center") {
+		t.Error("an edit cleared the big-deadline star")
+	}
+	// Done drops it from the countdown.
+	j.post("/todos/"+itoa(id)+"/toggle", nil)
+	if _, body := j.get("/"); strings.Contains(body, "Packet to the CSP Virtual Center") {
+		t.Error("a done to-do is still counted down")
 	}
 }

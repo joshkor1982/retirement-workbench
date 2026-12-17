@@ -34,6 +34,7 @@
         {{if .Notes}}<span class="note">{{.Notes}}</span>{{end}}
       </div>
       <span class="row-actions">
+        <form method="post" action="/todos/{{.ID}}/key"><button class="btn-key{{if .Key}} on{{end}}" title="{{if .Key}}Remove from Big Deadlines{{else}}Add to Big Deadlines on the dashboard{{end}}">{{if .Key}}★{{else}}☆{{end}}</button></form>
         <button type="button" class="btn-edit" onclick="toggleEdit({{.ID}})">Edit</button>
         <form method="post" action="/todos/{{.ID}}/delete"><button class="danger">Delete</button></form>
       </span>

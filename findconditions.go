@@ -35,25 +35,22 @@ type ConditionScan struct {
 
 // claimEvidence lists the DBQs, medical records, and other evidence (lay
 // statements, photos of injuries, letters) on file and the PDFs the Advisor
-// may read, from the docs folder only, DBQs first. Other evidence counts as
-// records in the prompt.
+// may read, from the docs folder only. Other evidence counts as records in the
+// prompt. The PDFs go newest first across every kind, so a note or DBQ you
+// just uploaded is always read, even when older files pass the cap.
 func (s *Server) claimEvidence(st State) (dbqNames, recNames, files []string, docsDir string) {
-	pdf := func(d Doc) {
-		if strings.HasSuffix(strings.ToLower(d.Name), ".pdf") && len(files) < 20 {
-			files = append(files, filepath.Base(s.docPath(d.File))+"  ("+d.Name+")")
+	for i := len(st.Docs) - 1; i >= 0; i-- {
+		d := st.Docs[i]
+		switch d.Kind {
+		case "dbq":
+			dbqNames = append(dbqNames, d.Name)
+		case "medical", "evidence":
+			recNames = append(recNames, d.Name)
+		default:
+			continue
 		}
-	}
-	for _, kind := range []string{"dbq", "medical", "evidence"} {
-		for _, d := range st.Docs {
-			if d.Kind != kind {
-				continue
-			}
-			if kind == "dbq" {
-				dbqNames = append(dbqNames, d.Name)
-			} else {
-				recNames = append(recNames, d.Name)
-			}
-			pdf(d)
+		if strings.HasSuffix(strings.ToLower(d.Name), ".pdf") && len(files) < maxEvidencePDFs {
+			files = append(files, filepath.Base(s.docPath(d.File))+"  ("+d.Name+")")
 		}
 	}
 	if len(files) > 0 {
@@ -61,6 +58,10 @@ func (s *Server) claimEvidence(st State) (dbqNames, recNames, files []string, do
 	}
 	return
 }
+
+// maxEvidencePDFs caps how many PDFs one Advisor call reads, so it finishes
+// within aiTimeout.
+const maxEvidencePDFs = 30
 
 func sameCondition(a, b string) bool {
 	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
