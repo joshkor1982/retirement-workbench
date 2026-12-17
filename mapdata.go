@@ -55,7 +55,7 @@ func getJSON(u string, ttl time.Duration) ([]byte, error) {
 	}
 	mapMu.Unlock()
 	req, _ := http.NewRequest("GET", u, nil)
-	req.Header.Set("User-Agent", "ARW-Army-Retirement-Workbench/1.0 (+https://github.com/joshkor1982/retirement-workbench)")
+	req.Header.Set("User-Agent", "ARW/1.0")
 	resp, err := mapClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -287,12 +287,12 @@ func (s *Server) mapPlaces(w http.ResponseWriter, r *http.Request) {
 		q.WriteString(t + area + ";")
 	}
 	q.WriteString(");out center tags 400;")
-	// The main Overpass server is often busy; public mirrors run the same API.
+	// Busy answers (429, 504) usually clear within seconds, so try three times.
+	// A query carries the area being searched: never add a mirror without
+	// checking who runs it and in which country.
 	var body []byte
-	// Busy answers (429, 504) usually clear within seconds, so each server
-	// gets a second try before the next.
-	for _, host := range []string{"https://overpass-api.de", "https://overpass-api.de", "https://maps.mail.ru/osm/tools/overpass"} {
-		if body, err = getJSON(host+"/api/interpreter?data="+url.QueryEscape(q.String()), 24*time.Hour); err == nil {
+	for range 3 {
+		if body, err = getJSON("https://overpass-api.de/api/interpreter?data="+url.QueryEscape(q.String()), 24*time.Hour); err == nil {
 			break
 		}
 		time.Sleep(1500 * time.Millisecond)
