@@ -7,7 +7,7 @@
 # container (it needs the Claude or ChatGPT app signed in on your computer);
 # run the standalone app if you want it.
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod ./
 COPY *.go ./
